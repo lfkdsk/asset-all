@@ -5,6 +5,9 @@
 # Generated Capacitor web bundle (rebuilt by `npm run cap:copy`).
 /cap-www/
 
+# OTA bundle zip built by the GitHub Action before upload.
+/bundle.zip
+
 # CocoaPods + Xcode build artifacts. The ios/ project itself IS committed;
 # only generated/derived bits are ignored.
 /ios/App/Pods/

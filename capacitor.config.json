@@ -1,5 +1,11 @@
 {
   "appId": "org.lfkdsk.assetall",
   "appName": "AssetAll",
-  "webDir": "cap-www"
+  "webDir": "cap-www",
+  "plugins": {
+    "CapacitorUpdater": {
+      "autoUpdate": false,
+      "resetWhenUpdate": true
+    }
+  }
 }

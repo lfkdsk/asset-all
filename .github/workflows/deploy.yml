@@ -45,8 +45,9 @@ jobs:
               -e "s|'./app.js'|'./app.${JS_HASH}.js'|" \
               sw.js > dist/sw.js
 
-          # Copy static assets as-is
-          cp manifest.json CNAME icon.svg icon-180.png icon-192.png icon-512.png dist/
+          # Copy static assets as-is (chart.umd.min.js is vendored locally now;
+          # version.json is served for the iOS app's OTA version check).
+          cp manifest.json CNAME version.json chart.umd.min.js icon.svg icon-180.png icon-192.png icon-512.png dist/
 
           echo "Built: app.${JS_HASH}.js, style.${CSS_HASH}.css"
 

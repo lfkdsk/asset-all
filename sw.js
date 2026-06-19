@@ -11,7 +11,7 @@ const APP_SHELL = [
   './icon-180.png',
   './icon-192.png',
   './icon-512.png',
-  'https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js',
+  './chart.umd.min.js',
 ];
 
 self.addEventListener('install', e => {

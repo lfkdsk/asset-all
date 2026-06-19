@@ -2657,10 +2657,47 @@ function setupNativeOAuth() {
   });
 }
 
+// ─── OTA (Capgo, self-hosted via GitHub) ──────────────────────────────────────
+// Native only. The baked-in bundle is the floor; on launch we ask the hosted
+// version.json whether a newer web bundle exists and, if so, download + stage it
+// (it activates on the next cold start, never mid-session). Bundles are GitHub
+// Release assets (ota-<version>/bundle.zip) — no Capgo cloud, no zip blobs in git.
+const OTA_VERSION_URL = 'https://assets.lfkdsk.org/version.json';
+const otaBundleUrl = (v) => `https://github.com/lfkdsk/asset-all/releases/download/ota-${v}/bundle.zip`;
+
+async function runOtaUpdate() {
+  if (!isNativePlatform()) return;
+  const updater = capPlugin('CapacitorUpdater');
+  if (!updater) return;
+  try {
+    const res = await fetch(OTA_VERSION_URL, { cache: 'no-store' });
+    if (!res.ok) return;
+    const remote = await res.json();
+    const wanted = remote && remote.version;
+    if (!wanted) return;
+    const cur = await updater.current();
+    if (cur && cur.bundle && cur.bundle.version === wanted) return; // already current
+    const have = await updater.list();
+    const already = have && have.bundles && have.bundles.find(b => b.version === wanted);
+    const bundle = already || await updater.download({ url: otaBundleUrl(wanted), version: wanted });
+    await updater.set({ id: bundle.id }); // applies on next cold start
+  } catch (e) {
+    console.warn('OTA update skipped:', e && e.message);
+  }
+}
+
 async function init() {
   bindEvents();
   await hydrateSecureToken();
   setupNativeOAuth();
+
+  // Native: confirm the running bundle is healthy (Capgo rollback guard) and
+  // kick off a background OTA check — fire-and-forget, never blocks the UI.
+  if (isNativePlatform()) {
+    const updater = capPlugin('CapacitorUpdater');
+    if (updater) updater.notifyAppReady().catch(() => {});
+    runOtaUpdate();
+  }
 
   // OAuth callback handling. Web: the result arrives as a URL fragment on this
   // boot. Native: it arrives later via appUrlOpen, so this is null there.
@@ -2696,8 +2733,10 @@ async function init() {
 
 document.addEventListener('DOMContentLoaded', init);
 
-// Register Service Worker for PWA
-if ('serviceWorker' in navigator) {
+// Register Service Worker for PWA (web only). Inside the native shell the
+// assets are served locally and updates arrive via Capgo, so a SW would just
+// fight the OTA bundle swap.
+if (!isNativePlatform() && 'serviceWorker' in navigator) {
   navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' })
     .then(reg => {
       // Check for updates on every page load

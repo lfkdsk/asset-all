@@ -18,6 +18,7 @@ const out = join(root, 'cap-www');
 const SHELL = [
   'index.html',
   'app.js',
+  'chart.umd.min.js',
   'style.css',
   'manifest.json',
   'sw.js',
