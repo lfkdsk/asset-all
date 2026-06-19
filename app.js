@@ -43,6 +43,12 @@ function applyTheme(theme) {
 // shared lfkdsk OAuth App credentials.
 const OAUTH_CLIENT_ID = 'Ov23liCg29llKxJ7b0jv';
 const OAUTH_WORKER_URL = 'https://auth.lfkdsk.org/assets';
+// Native (Capacitor) OAuth: the Worker bounces the token back to a custom URL
+// scheme instead of a web origin. `assets-mobile` is the project key registered
+// in lfkdsk-auth's PROJECT_ORIGINS → `assetall://oauth`; the scheme is declared
+// in ios/App/App/Info.plist (CFBundleURLTypes). Keep all three in sync.
+const OAUTH_WORKER_BASE = 'https://auth.lfkdsk.org';
+const OAUTH_NATIVE_REDIRECT = `${OAUTH_WORKER_BASE}/assets-mobile/callback`;
 const OAUTH_STATE_KEY = 'asset_tracker_oauth_state';
 
 const REAL_CURRENCIES = [
@@ -300,17 +306,69 @@ function setLoading(show) {
   document.getElementById('dashboard-content').classList.toggle('hidden', show);
 }
 
+// ─── Native bridge (Capacitor) ────────────────────────────────────────────────
+// On the web these are all no-ops: window.Capacitor is undefined, so
+// isNativePlatform() is false and every path below behaves exactly as before.
+// Inside the iOS shell the same calls light up the native bridge.
+
+function isNativePlatform() {
+  return !!(window.Capacitor
+    && typeof window.Capacitor.isNativePlatform === 'function'
+    && window.Capacitor.isNativePlatform());
+}
+
+function capPlugin(name) {
+  return (window.Capacitor && window.Capacitor.Plugins) ? window.Capacitor.Plugins[name] : null;
+}
+
+// GitHub token lives in the iOS Keychain on native (not WebView localStorage).
+// Hydrated once at boot into _secureToken so the synchronous config code below
+// can stay synchronous.
+const SECURE_TOKEN_KEY = 'github_token';
+let _secureToken = null;
+
+async function hydrateSecureToken() {
+  if (!isNativePlatform()) return;
+  const ss = capPlugin('SecureStoragePlugin');
+  if (!ss) return;
+  try {
+    const res = await ss.get({ key: SECURE_TOKEN_KEY });
+    _secureToken = (res && res.value) || null;
+  } catch { _secureToken = null; } // get() rejects when the key is absent
+}
+
+async function persistSecureToken(token) {
+  const ss = capPlugin('SecureStoragePlugin');
+  if (!ss) return;
+  try {
+    if (token) await ss.set({ key: SECURE_TOKEN_KEY, value: token });
+    else await ss.remove({ key: SECURE_TOKEN_KEY });
+  } catch (e) { console.warn('Keychain write failed:', e && e.message); }
+}
+
 // ─── Config / LocalStorage ────────────────────────────────────────────────────
 
 function loadConfig() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    return raw ? JSON.parse(raw) : null;
+    if (!raw) return null;
+    const cfg = JSON.parse(raw);
+    // On native the token is kept in the Keychain, not the localStorage blob.
+    if (isNativePlatform() && _secureToken) cfg.token = _secureToken;
+    return cfg;
   } catch { return null; }
 }
 
 function saveConfig(cfg) {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(cfg));
+  if (isNativePlatform()) {
+    // Keep the token out of the localStorage mirror; the Keychain holds it.
+    const { token, ...rest } = cfg || {};
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(rest));
+    _secureToken = token || null;
+    persistSecureToken(token); // fire-and-forget; UI doesn't block on Keychain
+  } else {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(cfg));
+  }
   state.config = cfg;
 }
 
@@ -325,38 +383,42 @@ function genOAuthState() {
   return s;
 }
 
-// Full-page redirect to GitHub authorize. `repo` scope so the user can
-// pick a private repo (the recommended setup). The Worker callback URL
-// is locked-in via the OAuth App registration; we just have to point
-// our redirect_uri at it.
-function startOAuthFlow() {
+// Kick off GitHub OAuth. `repo` scope so the user can pick a private repo.
+// Web: full-page redirect to GitHub authorize. Native (Capacitor): open the
+// consent page in a system browser and catch the returned token via the
+// custom-scheme appUrlOpen listener (see setupNativeOAuth / init).
+async function startOAuthFlow() {
   const state = genOAuthState();
   sessionStorage.setItem(OAUTH_STATE_KEY, state);
+  const native = isNativePlatform();
   const params = new URLSearchParams({
     client_id: OAUTH_CLIENT_ID,
-    redirect_uri: `${OAUTH_WORKER_URL}/callback`,
+    redirect_uri: native ? OAUTH_NATIVE_REDIRECT : `${OAUTH_WORKER_URL}/callback`,
     scope: 'repo',
     state,
   });
-  window.location.href = `https://github.com/login/oauth/authorize?${params.toString()}`;
+  const authorizeUrl = `https://github.com/login/oauth/authorize?${params.toString()}`;
+  if (native) {
+    await capPlugin('Browser').open({ url: authorizeUrl });
+  } else {
+    window.location.href = authorizeUrl;
+  }
 }
 
 // On boot, if the URL fragment looks like an OAuth callback
 // (#oauth_token=… or #oauth_error=…), validate state and return the
 // result. Always clears the fragment so a refresh doesn't replay.
 // Returns null when it's not a callback.
-function consumeOAuthCallback() {
-  const hash = window.location.hash;
-  if (!hash || hash.length < 2) return null;
-  // Hash routers use `#/...`; we only care about query-shaped fragments.
-  if (hash.startsWith('#/')) return null;
-  const params = new URLSearchParams(hash.slice(1));
+// Validate a callback fragment (the part after `#`) and turn it into a
+// { token, error } result. Shared by the web boot path (consumeOAuthCallback)
+// and the native appUrlOpen path (setupNativeOAuth). State is re-checked
+// against the value stashed in sessionStorage by startOAuthFlow.
+function parseOAuthCallbackFragment(fragment) {
+  const params = new URLSearchParams(fragment);
   const token = params.get('oauth_token');
   const errorParam = params.get('oauth_error');
   const stateParam = params.get('state');
   if (!token && !errorParam) return null;
-
-  history.replaceState(null, '', window.location.pathname + window.location.search);
 
   const expected = sessionStorage.getItem(OAUTH_STATE_KEY);
   sessionStorage.removeItem(OAUTH_STATE_KEY);
@@ -365,6 +427,17 @@ function consumeOAuthCallback() {
   }
   if (errorParam) return { token: null, error: errorParam };
   return { token, error: null };
+}
+
+function consumeOAuthCallback() {
+  const hash = window.location.hash;
+  if (!hash || hash.length < 2) return null;
+  // Hash routers use `#/...`; we only care about query-shaped fragments.
+  if (hash.startsWith('#/')) return null;
+  if (!hash.includes('oauth_token') && !hash.includes('oauth_error')) return null;
+
+  history.replaceState(null, '', window.location.pathname + window.location.search);
+  return parseOAuthCallbackFragment(hash.slice(1));
 }
 
 async function fetchAuthenticatedUser(token) {
@@ -1735,10 +1808,10 @@ function bindEvents() {
 
   // Phase 1: OAuth — full-page redirect; the callback comes back through
   // init() on the next mount via consumeOAuthCallback().
-  document.getElementById('btn-oauth-signin').addEventListener('click', () => {
+  document.getElementById('btn-oauth-signin').addEventListener('click', async () => {
     document.getElementById('setup-auth-error').classList.add('hidden');
     try {
-      startOAuthFlow();
+      await startOAuthFlow();
     } catch (err) {
       showSetupAuthError(err.message || 'OAuth 启动失败');
     }
@@ -1934,9 +2007,9 @@ function bindEvents() {
   // Settings: re-OAuth. Same flow as setup phase 1, but the callback
   // path in init() detects an existing config and just rotates the
   // token in place rather than dropping back to setup.
-  document.getElementById('btn-oauth-reconnect').addEventListener('click', () => {
+  document.getElementById('btn-oauth-reconnect').addEventListener('click', async () => {
     try {
-      startOAuthFlow();
+      await startOAuthFlow();
     } catch (err) {
       const errEl = document.getElementById('settings-error');
       errEl.textContent = err.message || 'OAuth 启动失败';
@@ -2527,52 +2600,76 @@ function escHtml(str) {
 
 // ─── Init ─────────────────────────────────────────────────────────────────────
 
+// Run a parsed OAuth result: rotate the token in place when a repo is already
+// configured, otherwise drop into setup phase 2 with the login pre-filled.
+// Shared by the web boot path (init) and the native appUrlOpen path.
+async function handleOAuthCallback(oauthResult) {
+  if (oauthResult.error) {
+    showSetup();
+    showSetupAuthError(oauthResult.error);
+    return;
+  }
+  try {
+    const user = await fetchAuthenticatedUser(oauthResult.token);
+    const existing = loadConfig();
+    if (existing && existing.owner && existing.repo) {
+      saveConfig({ ...existing, token: oauthResult.token });
+      showDashboard();
+      showToast('GitHub Token 已更新');
+      // Pre-populate from cache so the UI isn't blank while GitHub loads
+      const cache = loadLocalCache();
+      if (cache) {
+        state.currentItems = cache.items.map(i => ({ ...i }));
+        state.savedItems = cache.items.map(i => ({ ...i }));
+        state.snapshotIndex = cache.snapshotIndex || [];
+        state.customUnits = cache.customUnits || [];
+        populateCurrencySelects();
+        renderAll();
+      }
+      await loadData();
+      return;
+    }
+    // First-time: jump straight into phase 2 of setup.
+    document.getElementById('screen-setup').classList.remove('hidden');
+    document.getElementById('screen-dashboard').classList.add('hidden');
+    showSetupConfigPhase(oauthResult.token, { login: user.login, avatar_url: user.avatar_url });
+  } catch (err) {
+    showSetup();
+    showSetupAuthError(err.message || 'GitHub 认证失败');
+  }
+}
+
+// Native only: catch the assetall://oauth#… redirect the Worker sends after
+// GitHub consent, and run it through the same handler as the web flow.
+function setupNativeOAuth() {
+  if (!isNativePlatform()) return;
+  const app = capPlugin('App');
+  if (!app) return;
+  app.addListener('appUrlOpen', async (event) => {
+    const url = (event && event.url) || '';
+    const hashIdx = url.indexOf('#');
+    if (hashIdx === -1) return;
+    const result = parseOAuthCallbackFragment(url.slice(hashIdx + 1));
+    if (!result) return;
+    const browser = capPlugin('Browser');
+    if (browser) { try { await browser.close(); } catch { /* already dismissed */ } }
+    await handleOAuthCallback(result);
+  });
+}
+
 async function init() {
   bindEvents();
+  await hydrateSecureToken();
+  setupNativeOAuth();
 
-  // OAuth callback handling. Two arrival paths land here:
-  //   1) First-time setup — no existing config; advance to phase 2 with
-  //      the user's login pre-filled.
-  //   2) Settings → Reconnect — existing config; just swap the token
-  //      and stay on dashboard.
+  // OAuth callback handling. Web: the result arrives as a URL fragment on this
+  // boot. Native: it arrives later via appUrlOpen, so this is null there.
+  //   1) First-time setup — no existing config; advance to phase 2.
+  //   2) Settings → Reconnect — existing config; swap the token in place.
   const oauthResult = consumeOAuthCallback();
   if (oauthResult) {
-    if (oauthResult.error) {
-      showSetup();
-      showSetupAuthError(oauthResult.error);
-      return;
-    }
-    try {
-      const user = await fetchAuthenticatedUser(oauthResult.token);
-      const existing = loadConfig();
-      if (existing && existing.owner && existing.repo) {
-        saveConfig({ ...existing, token: oauthResult.token });
-        state.config = { ...existing, token: oauthResult.token };
-        showDashboard();
-        showToast('GitHub Token 已更新');
-        // Pre-populate from cache so the UI isn't blank while GitHub loads
-        const cache = loadLocalCache();
-        if (cache) {
-          state.currentItems = cache.items.map(i => ({ ...i }));
-          state.savedItems = cache.items.map(i => ({ ...i }));
-          state.snapshotIndex = cache.snapshotIndex || [];
-          state.customUnits = cache.customUnits || [];
-          populateCurrencySelects();
-          renderAll();
-        }
-        await loadData();
-        return;
-      }
-      // First-time: jump straight into phase 2 of setup.
-      document.getElementById('screen-setup').classList.remove('hidden');
-      document.getElementById('screen-dashboard').classList.add('hidden');
-      showSetupConfigPhase(oauthResult.token, { login: user.login, avatar_url: user.avatar_url });
-      return;
-    } catch (err) {
-      showSetup();
-      showSetupAuthError(err.message || 'GitHub 认证失败');
-      return;
-    }
+    await handleOAuthCallback(oauthResult);
+    return;
   }
 
   const config = loadConfig();
