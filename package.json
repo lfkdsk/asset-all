@@ -1,0 +1,22 @@
+{
+  "name": "asset-all",
+  "version": "1.0.0",
+  "private": true,
+  "description": "个人多币种资产追踪 — 同一份前端,Web 走 GitHub Pages,iOS 走 Capacitor 套壳",
+  "scripts": {
+    "cap:copy": "node scripts/build-www.mjs",
+    "cap:sync": "npm run cap:copy && cap sync",
+    "cap:ios": "npm run cap:sync && cap open ios"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^8.4.1"
+  },
+  "dependencies": {
+    "@capacitor/app": "^8.1.0",
+    "@capacitor/browser": "^8.0.3",
+    "@capacitor/core": "^8.4.1",
+    "@capacitor/ios": "^8.4.1",
+    "@capgo/capacitor-updater": "^8.49.7",
+    "capacitor-secure-storage-plugin": "^0.13.0"
+  }
+}

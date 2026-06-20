@@ -1,0 +1,67 @@
+name: OTA bundle
+
+# Builds the Capgo OTA web bundle and publishes it as a GitHub Release asset
+# (ota-<version>/bundle.zip) whenever the web app changes on main. The iOS app
+# polls version.json and pulls this bundle — see runOtaUpdate() in app.js.
+#
+# To ship an OTA update: edit the web files, bump "version" in version.json,
+# and push to main. Same web bump also flows to the Pages site via deploy.yml.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - index.html
+      - app.js
+      - chart.umd.min.js
+      - style.css
+      - manifest.json
+      - sw.js
+      - version.json
+      - 'icon*'
+      - scripts/build-www.mjs
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  bundle:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Read version
+        id: v
+        run: echo "version=$(node -p "require('./version.json').version")" >> "$GITHUB_OUTPUT"
+
+      - name: Skip if this version was already released
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "ota-${{ steps.v.outputs.version }}" >/dev/null 2>&1; then
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            echo "Release ota-${{ steps.v.outputs.version }} exists — bump version.json to ship a new OTA."
+          else
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build flat web bundle
+        if: steps.gate.outputs.publish == 'true'
+        run: |
+          node scripts/build-www.mjs
+          (cd cap-www && zip -rX ../bundle.zip .)
+
+      - name: Publish release
+        if: steps.gate.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "ota-${{ steps.v.outputs.version }}" bundle.zip \
+            --title "OTA ${{ steps.v.outputs.version }}" \
+            --notes "Capgo web bundle for the iOS app, auto-published from version.json."
