@@ -15,7 +15,7 @@
 
 所有持有当前密钥的客户端都将拥有写权限。选择「关闭写入，恢复只读」可关闭连接器写入。重新生成密钥或断开再连接也会恢复只读。如果还要撤回 GitHub App 本身的写权限，请在 GitHub 将 Contents 改回 Read-only。
 
-每次写入先调用 get_assets，用最新 revision 和对应资产的 assetId。新增和更新会直接保存一份新快照，保留旧快照。update_asset 设置绝对金额。create_snapshot 用最新汇率重新估值。没有删除接口。遇到超时或冲突，应先重新查询并核对结果，再决定是否重试。回主站编辑前先刷新。
+每次写入先调用 get_assets，用最新 revision 和对应资产的 assetId。新增和更新会直接保存一份新快照，保留旧快照。update_asset 至少传 amount（绝对金额）或 notes（完整备注）之一。省略任一字段会保留原值，传空字符串可清空备注。create_snapshot 用最新汇率重新估值。没有删除接口。遇到超时或冲突，应先重新查询并核对结果，再决定是否重试。回主站编辑前先刷新。
 
 ## JSON 接口
 
@@ -32,7 +32,7 @@
 | 路径 | 请求示例 |
 | --- | --- |
 | /add_asset | `{"revision":"最新版本","assetName":"现金","category":"现金","currency":"CNY","amount":100}` |
-| /update_asset | `{"revision":"最新版本","assetId":"资产 ID","amount":120}` |
+| /update_asset | `{"revision":"最新版本","assetId":"资产 ID","amount":120,"notes":"已核对月结单"}` |
 | /create_snapshot | `{"revision":"最新版本"}` |
 
 403 表示写权限已失效，409 表示版本冲突。400 表示参数错误，401 表示密钥无效，404 表示路径不存在或工具未开放。遇到 502 请检查 GitHub 安装权限、分支和快照索引。

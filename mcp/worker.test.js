@@ -46,3 +46,24 @@ test('discovery works before data credentials are provisioned', async () => {
   }), env);
   assert.equal((await response.json()).result.tools.length, 3);
 });
+
+test('JSON update_asset supports notes alone or alongside an amount', async () => {
+  const snapshot = { baseCurrency: 'CNY', items: [{
+    assetId: 'one', currency: 'CNY', amount: 20, notes: 'old',
+  }] };
+  const update = patch => handle(new Request('https://example.org/update_asset', {
+    method: 'POST', headers: { Authorization: 'Bearer ' + env.MUSE_KEY, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ revision: 'current', assetId: 'one', ...patch }),
+  }), { ...env, ASSET_WRITE: '1' }, () => ({
+    load: async () => ({ history: [], sha: 'current', units: [], snapshot }),
+    save: async (_, next) => next.items[0],
+  }));
+  assert.equal((await update({})).status, 400);
+  assert.equal((await update({ notes: null })).status, 400);
+  const item = await (await update({ notes: 'new' })).json();
+  assert.equal(item.notes, 'new');
+  assert.equal(item.amount, 20);
+  const both = await (await update({ notes: 'new', amount: 30 })).json();
+  assert.equal(both.notes, 'new');
+  assert.equal(both.amount, 30);
+});

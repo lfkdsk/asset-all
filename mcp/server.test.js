@@ -66,12 +66,13 @@ test('MCP calls against a simulated GitHub data branch', async t => {
     return JSON.parse(text);
   }
   assert.equal((await call('get_assets')).snapshot, null);
-  const add = { assetName: '测试', amount: 5, category: '其他', currency: 'OPT', revision: '0' };
+  const add = { assetName: '测试', notes: '原备注', amount: 5, category: '其他', currency: 'OPT', revision: '0' };
   const { assetId } = await call('add_asset', add);
   await call('add_asset', add, /版本/);
   await call('update_asset', { revision: '1', assetId, amount: 3 });
   assert.equal((await call('get_summary')).byCurrency.OPT.valueInBase, 48);
   assert.equal((await call('get_assets')).snapshot.items[0].amount, 3);
+  assert.equal((await call('get_assets')).snapshot.items[0].notes, '原备注');
   rates.USD = 0.25;
   await call('create_snapshot', { revision: '2' });
   assert.deepEqual((await call('get_trends')).map(e => e.totalInBase), [80,48,24]);
@@ -80,6 +81,20 @@ test('MCP calls against a simulated GitHub data branch', async t => {
   rates = {};
   await call('create_snapshot', { revision: '3' }, /汇率缺失/);
   assert.equal(revision, 3);
+  conflict = false;
+  rates.USD = 0.25;
+  const schema = (await client.listTools()).tools.find(t => t.name === 'update_asset').inputSchema;
+  assert.equal(schema.properties.notes.type, 'string');
+  assert.deepEqual(schema.required.sort(), ['assetId', 'revision']);
+  await call('update_asset', { revision: '3', assetId }, /amount/);
+  await call('update_asset', { revision: '3', assetId, notes: '第一行\n第二行' });
+  const item = (await call('get_assets')).snapshot.items[0];
+  assert.equal(item.amount, 3);
+  assert.equal(item.notes, '第一行\n第二行');
+  await call('update_asset', { revision: '4', assetId, amount: 0, notes: '' });
+  const cleared = (await call('get_assets')).snapshot.items[0];
+  assert.equal(cleared.notes, '');
+  assert.equal(cleared.amount, 0);
   files.delete('snapshots/index.json');
   await call('get_assets', {}, /不一致/);
 });
