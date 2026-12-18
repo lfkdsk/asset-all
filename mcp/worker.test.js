@@ -36,3 +36,13 @@ test('stateless MCP discovery and tool call', async () => {
   const response = await rpc('tools/call', { name: 'get_trends', arguments: {} });
   assert.equal((await response.json()).result.content[0].text, '[]');
 });
+
+test('discovery works before data credentials are provisioned', async () => {
+  const response = await handle(new Request('https://example.org/mcp', {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + env.MUSE_KEY, 'Content-Type': 'application/json',
+      Accept: 'application/json, text/event-stream' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+  }), env);
+  assert.equal((await response.json()).result.tools.length, 3);
+});

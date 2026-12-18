@@ -23,7 +23,12 @@ export async function handle(request, env, connect = github) {
   const path = new URL(request.url).pathname.slice(1);
   const options = { write: env.ASSET_WRITE === '1', base: env.ASSET_BASE };
   try {
-    const store = connect(env.ASSET_REPO, env.ASSET_BRANCH ?? 'main', env.ASSET_TOKEN);
+    // Discovery and validation do not require access to private data.
+    const backend = () => connect(env.ASSET_REPO, env.ASSET_BRANCH ?? 'main', env.ASSET_TOKEN);
+    const store = {
+      load: () => backend().load(),
+      save: (...args) => backend().save(...args),
+    };
     if (path === 'mcp') {
       const server = createServer(store, options);
       const transport = new WebStandardStreamableHTTPServerTransport({
