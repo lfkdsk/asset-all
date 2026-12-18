@@ -49,10 +49,10 @@ const button = (action, label, cls = '') =>
 
 function permissions(app, binding) {
   if (binding.writeGrant) {
-    return `<p><b>已允许 Muse 修改资产</b> · 每次写入自动保存快照</p>
+    return `<p><b>已允许 Muse 增删和修改资产</b> · 每次写入自动保存快照</p>
 ${button('disable-write', '关闭写入，恢复只读', 'danger')}`;
   }
-  return `<p><b>当前只读</b> · 开启后，持有当前密钥的客户端都可新增资产、修改金额和保存快照。不能删除资产。</p>
+  return `<p><b>当前只读</b> · 开启后，持有当前密钥的客户端都可新增、修改或删除账户和子项，历史快照保留。</p>
 <details open><summary>首次开启写入</summary>
 <ol><li><a target="_blank" rel="noopener" href="https://github.com/settings/apps/${app.slug}/permissions">打开 GitHub App 权限</a>，将 Repository permissions 下的 Contents 改为 Read and write，保存。</li>
 <li>在<a target="_blank" rel="noopener" href="https://github.com/settings/installations/${binding.id}">安装设置</a>中确认权限变更。只选择资产仓库。</li></ol></details>

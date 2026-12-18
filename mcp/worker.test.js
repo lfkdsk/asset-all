@@ -67,3 +67,23 @@ test('JSON update_asset supports notes alone or alongside an amount', async () =
   assert.equal(both.notes, 'new');
   assert.equal(both.amount, 30);
 });
+
+test('batch API requires write access and rejects empty or invalid changes', async () => {
+  const path = 'batch_update_assets';
+  const write = { ...env, ASSET_WRITE:'1' };
+  const data = {revision:'current', updates:[{assetId:'unknown',amount:1}]};
+  assert.equal((await send(path,data)).status,404);
+  assert.equal((await send(path,{revision:'current',updates:[]},write)).status,400);
+  const response = await send(path,data,write);
+  assert.equal(response.status,400);
+  assert.equal((await response.json()).error,'invalid_batch');
+});
+
+test('delete_asset needs write access, revision and exact name', async () => {
+  const write = { ...env, ASSET_WRITE:'1' };
+  const input = { revision:'current',assetId:'x',confirm:'X' };
+  assert.equal((await send('delete_asset',input)).status,404);
+  assert.equal((await send('delete_asset',{...input,confirm:''},write)).status,400);
+  assert.equal((await send('delete_asset',{...input,revision:'old'},write)).status,409);
+  assert.equal((await (await send('delete_asset',input,write)).json()).error,'invalid_delete');
+});

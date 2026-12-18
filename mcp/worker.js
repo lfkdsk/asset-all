@@ -1,7 +1,7 @@
 import { timingSafeEqual } from 'node:crypto';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import { createServer } from './server.js';
-import { createTools } from './tools.js';
+import { BatchInputError, DeleteInputError, createTools } from './tools.js';
 import { github } from './github.js';
 
 function json(data, status = 200) {
@@ -45,6 +45,8 @@ export async function handle(request, env, connect = github) {
     if (!input.success) return json({ error: 'invalid_input' }, 400);
     return json(await tool.execute(input.data));
   } catch (error) {
+    if (error instanceof DeleteInputError) return json({ error: 'invalid_delete', message: error.message }, 400);
+    if (error instanceof BatchInputError) return json({ error: 'invalid_batch', message: error.message }, 400);
     if (error.message === 'write_disabled') return json({ error: 'write_disabled' }, 403);
     if (/版本已变化|GitHub PATCH (409|422)/.test(error.message)) {
       return json({ error: 'revision_conflict' }, 409);

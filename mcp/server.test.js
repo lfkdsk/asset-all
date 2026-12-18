@@ -95,6 +95,17 @@ test('MCP calls against a simulated GitHub data branch', async t => {
   const cleared = (await call('get_assets')).snapshot.items[0];
   assert.equal(cleared.notes, '');
   assert.equal(cleared.amount, 0);
+  const batch = await call('batch_update_assets', { revision:'5',
+    updates:[{assetId, amount:2}], additions:[
+      {assetName:'账户二', category:'现金', currency:'CNY', amount:20},
+      {assetName:'账户三', category:'现金', currency:'CNY', amount:30},
+    ],
+  });
+  assert.equal(batch.revision, '6');
+  assert.equal(revision, 6);
+  assert.equal((await call('get_trends')).length, 6);
+  assert.equal((await call('get_assets')).snapshot.items.length, 3);
+  assert.equal(batch.totalInBase, 66);
   files.delete('snapshots/index.json');
   await call('get_assets', {}, /不一致/);
 });

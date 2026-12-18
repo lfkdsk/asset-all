@@ -15,7 +15,33 @@
 
 所有持有当前密钥的客户端都将拥有写权限。选择「关闭写入，恢复只读」可关闭连接器写入。重新生成密钥或断开再连接也会恢复只读。如果还要撤回 GitHub App 本身的写权限，请在 GitHub 将 Contents 改回 Read-only。
 
-每次写入先调用 get_assets，用最新 revision 和对应资产的 assetId。新增和更新会直接保存一份新快照，保留旧快照。update_asset 至少传 amount（绝对金额）、notes（完整备注）、children 或 totalMode 之一。省略任一字段会保留原值，传空字符串可清空备注。create_snapshot 用最新汇率重新估值。没有删除接口。遇到超时或冲突，应先重新查询并核对结果，再决定是否重试。回主站编辑前先刷新。
+每次写入先调用 get_assets，用最新 revision 和对应资产的 assetId。新增和更新会直接保存一份新快照，保留旧快照。update_asset 至少传 amount（绝对金额）、notes（完整备注）、children 或 totalMode 之一。省略任一字段会保留原值，传空字符串可清空备注。create_snapshot 用最新汇率重新估值。遇到超时或冲突，应先重新查询并核对结果，再决定是否重试。回主站编辑前先刷新。
+
+## 一次更新所有账户
+
+用 get_assets 读取 revision 和资产 ID，再用 batch_update_assets 一次提交所有变更。updates 更新账户或子项，additions 新增账户，deletions 删除账户或子项。三个数组可按需省略，至少提供一项变更。数组内字段与对应的单项接口一致，revision 只在最外层传一次。
+
+```json
+{
+  "revision": "最新版本",
+  "updates": [
+    { "assetId": "银行账户 ID", "amount": 5000 },
+    { "assetId": "持仓子项 ID", "amount": 320, "notes": "按月结单核对" }
+  ],
+  "additions": [
+    { "assetName": "备用金", "category": "现金", "currency": "CNY", "amount": 800 }
+  ],
+  "deletions": [
+    { "assetId": "待删除项 ID", "confirm": "已关闭账户" }
+  ]
+}
+```
+
+未列出的账户和子项会保留。系统统一重新估值，整批只提交一份完整快照及索引，不要再调用 create_snapshot。结果含新版本、快照文件名、总额和 updatedIds、addedIds、deletedIds。若任一项校验失败或发生版本冲突，整批不发布。不要在同一批重复操作同一 ID，也不要同时删除账户和操作其子项。
+
+## 删除资产
+
+只有用户明确要求时才调用 delete_asset 或填写 deletions。confirm 必须逐字匹配目标 assetName。删除账户会一并移除全部子项，删除子项不会删除账户。历史快照保留。自动汇总账户须保留至少一个子项，如要保留空账户，可在同一批 updates 中将父项设为 manual 并指定余额，再用 deletions 移除最后一项。删除全部账户会保存总额为零的空快照。
 
 ## 账户子项
 
@@ -53,6 +79,8 @@ get_assets 的 snapshot.items 中，每个账户可有一级 children。子项�
 | --- | --- |
 | /add_asset | `{"revision":"最新版本","assetName":"现金","category":"现金","currency":"CNY","amount":100}` |
 | /update_asset | `{"revision":"最新版本","assetId":"资产 ID","amount":120,"notes":"已核对月结单"}` |
+| /delete_asset | `{"revision":"最新版本","assetId":"目标 ID","confirm":"原名称"}` |
+| /batch_update_assets | `{"revision":"最新版本","updates":[{"assetId":"账户 ID","amount":120},{"assetId":"子项 ID","amount":50}]}` |
 | /create_snapshot | `{"revision":"最新版本"}` |
 
 403 表示写权限已失效，409 表示版本冲突。400 表示参数错误，401 表示密钥无效，404 表示路径不存在或工具未开放。遇到 502 请检查 GitHub 安装权限、分支和快照索引。

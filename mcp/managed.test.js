@@ -160,7 +160,9 @@ test('owner opt-in gates both MCP and JSON writes and stops revoked writes befor
   permission = 'write';
   assert.equal((await tools()).length, 3);
   assert.equal((await post('/manage/enable-write')).status, 303);
-  assert.equal((await tools()).length, 6);
+  assert.equal((await tools()).length, 8);
+  const destructive = (await rpc('tools/list')).result.tools.filter(t => t.annotations.destructiveHint);
+  assert.deepEqual(destructive.map(t => t.name).sort(), ['batch_update_assets', 'delete_asset']);
   assert.equal((await post('/get_summary')).status, 200);
   assert.equal((await post('/add_asset', {...add, revision:'old'})).status, 409);
   assert.equal(writes, 1);
