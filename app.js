@@ -1187,7 +1187,11 @@ async function loadData() {
 
     // Load only the latest full snapshot (for current items)
     if (snapshotMeta.length > 0) {
-      const latest = snapshotMeta[snapshotMeta.length - 1];
+      // Same-day UUIDs sort randomly. Prefer the last indexed save on that date.
+      const last = snapshotMeta[snapshotMeta.length - 1];
+      const names = new Set(snapshotMeta.filter(m => m.date === last.date).map(m => m.name));
+      const entry = [...snapshotIndex].reverse().find(e => names.has(e.filename));
+      const latest = entry ? snapshotMeta.find(m => m.name === entry.filename) : last;
       const latestSnapshot = await githubApi.fetchSnapshot(state.config, latest.name);
       state.snapshotData = [latestSnapshot];
       state.currentItems = latestSnapshot.items.map(i => ({ ...i }));
