@@ -1770,3 +1770,29 @@ body {
 [data-theme="ink"] ::-webkit-scrollbar-thumb {
   background: rgba(237,228,211,0.18);
 }
+
+/* Account breakdown */
+.child-editor { border-top:1px solid var(--separator); margin-top:16px; }
+.child-heading { display:flex; align-items:center; gap:18px; padding:12px 0; }
+.child-heading strong { flex:1; font-size:15px; }
+.child-heading button, #child-remainder, .child-remove {
+  background:none; border:none; color:var(--accent); font:inherit; font-size:14px; padding:7px 0; cursor:pointer;
+}
+.child-pair, .child-fields { display:grid; gap:8px; align-items:center; grid-template-columns:minmax(0,1.2fr) minmax(0,1fr) 28px; }
+.child-fields { grid-template-columns:repeat(2,minmax(0,1fr)); padding:4px 0; }
+.child-fields .child-notes { grid-column:1/-1; }
+.child-row.form-group { padding:12px 0 0; border-bottom:1px solid var(--separator); margin:0; }
+.child-row.form-group input, .child-row.form-group select, #child-paste { min-width:0; padding:10px; }
+.child-row.form-group select { padding-right:30px; }
+.child-row .child-remove { font-size:23px; color:var(--danger); }
+.child-row summary, .asset-children summary, #child-status { cursor:pointer; color:var(--text-secondary); font-size:13px; padding:10px 0; overflow-wrap:anywhere; }
+#child-status { color:var(--text-primary); cursor:default; font-variant-numeric:tabular-nums; }
+#child-controls .form-group { margin:0; }
+#item-amount:read-only { color:var(--accent); background:var(--accent-soft); }
+#child-paste { width:100%; font:inherit; border:1px solid var(--separator); border-radius:12px; color:var(--text-primary); background:var(--card-bg-2); }
+#child-import { margin-bottom:14px; }
+.asset-children { padding-left:36px; border-bottom:1px solid var(--separator); background:var(--card-bg-2); }
+.asset-children summary { padding-left:10px; color:var(--accent); }
+.asset-children .asset-icon { width:30px; height:30px; margin-right:10px; font-size:13px; }
+.asset-children .asset-item { padding:11px 16px 11px 10px; }
+#add-next-child { margin-top:12px; }

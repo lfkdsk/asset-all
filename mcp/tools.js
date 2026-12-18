@@ -1,3 +1,4 @@
+import { priceAsset } from './asset-values.js';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 
@@ -5,35 +6,32 @@ const currencies = new Set('CNY USD EUR HKD JPY GBP SGD AUD CAD CHF INR KRW BRL 
 
 async function revalue(items, units, baseCurrency, request) {
   if (!currencies.has(baseCurrency)) throw Error('不支持的本位币');
-  const used = new Set(items.map(i => i.currency));
+  const used = new Set(items.flatMap(i => [i.currency, ...(i.children || []).map(c => c.currency)]));
   const customUnits = units.filter(u => used.has(u.code));
   const prices = new Map(customUnits.map(u => [u.code, u]));
-  const quotes = items.map(({ currency }) => {
+  const quotes = new Map([...used].map(currency => {
     const unit = prices.get(currency);
     const code = unit ? unit.priceCurrency : currency;
     const price = unit ? unit.unitPrice : 1;
     if (!currencies.has(code) || !Number.isFinite(price) || price < 0) {
       throw Error('请检查币种和自定义单位价格');
     }
-    return { code, price };
-  });
+    return [currency, { code, price }];
+  }));
   let fx;
-  if (quotes.some(q => q.code !== baseCurrency)) {
+  if ([...quotes.values()].some(q => q.code !== baseCurrency)) {
     const res = await request('https://api.frankfurter.dev/v1/latest?base=' + baseCurrency,
       { signal: AbortSignal.timeout(15000) });
     if (!res.ok) throw Error('汇率请求失败');
     fx = await res.json();
     if (fx.base !== baseCurrency || !fx.date) throw Error('汇率数据异常');
   }
-  const valued = items.map((item, i) => {
-    const { code, price } = quotes[i];
+  const valued = items.map(item => priceAsset(item, currency => {
+    const { code, price } = quotes.get(currency);
     const rate = code === baseCurrency ? 1 : fx.rates?.[code];
-    if (!Number.isFinite(rate) || rate <= 0 || !Number.isFinite(item.amount)) {
-      throw Error('汇率缺失或金额异常');
-    }
-    const fxRateToBase = price / rate;
-    return { ...item, fxRateToBase, valueInBase: item.amount * fxRateToBase };
-  });
+    if (!Number.isFinite(rate) || rate <= 0) throw Error('汇率缺失或金额异常');
+    return price / rate;
+  }));
   const totalInBase = valued.reduce((sum, item) => sum + item.valueInBase, 0);
   if (!Number.isFinite(totalInBase)) throw Error('金额溢出');
   const createdAt = new Date().toISOString();
@@ -82,26 +80,62 @@ export function createTools(store, { write = false, base, request = fetch } = {}
         return { ...await store.save(s, snapshot), assetId };
       }, false);
   }
-  mutation('add_asset', '新增资产', {
+  const fields = {
     assetName: z.string().trim().min(1), amount: z.number().finite(),
     category: z.enum(['现金','股票','基金','债券','房产','其他']),
     currency: z.string().describe('货币或已配置的自定义单位代码'), notes: z.string().default(''),
-  }, (items, data) => {
-    const assetId = randomUUID();
-    items.push({ ...data, assetId });
-    return assetId;
+  };
+  const mode = z.enum(['manual','auto']).optional().describe('manual 保留账户金额，auto 仅汇总子项');
+  const newChild = data => ({ ...data, assetId: randomUUID() });
+  mutation('add_asset', '新增资产，可随账户批量添加一级子项。自动汇总时省略账户金额', {
+    ...fields, amount: fields.amount.optional(), totalMode: mode,
+    children: z.array(z.strictObject(fields)).optional(),
+  }, (items, { children, ...data }) => {
+    if (data.totalMode !== 'auto' && data.amount === undefined) throw Error('请填写账户金额');
+    const asset = newChild(data);
+    if (children?.length) asset.children = children.map(newChild);
+    items.push(asset);
+    return asset.assetId;
   });
-  mutation('update_asset', '按 assetId 更新 amount、notes 或两者，未提供的字段保持原值', {
-    assetId: z.string().min(1),
+  const childPatch = z.strictObject({
+    assetId: z.string().min(1).optional(), assetName: fields.assetName.optional(),
+    category: fields.category.optional(), currency: fields.currency.optional(),
+    amount: fields.amount.optional(), notes: z.string().optional(),
+  });
+  mutation('update_asset', '按账户或子项 ID 修改金额、备注。children 批量更新子项，提供 assetId 修改，省略 ID 新增，未列出的子项保留', {
+    assetId: z.string().min(1), totalMode: mode,
     amount: z.number().finite().optional().describe('绝对金额，非增量'),
     notes: z.string().optional().describe('替换备注，传空字符串清空，省略则保留'),
-  }, (items, { assetId, ...changes }) => {
-    const matches = items.filter(i => i.assetId === assetId);
-    if (matches.length !== 1) throw Error('找不到唯一匹配的资产');
-    items[items.indexOf(matches[0])] = { ...matches[0], ...changes };
+    children: z.array(childPatch).min(1).optional(),
+  }, (items, { assetId, children, ...changes }) => {
+    const parents = items.filter(i => i.assetId === assetId || i.children?.some(c => c.assetId === assetId));
+    if (parents.length !== 1) throw Error('找不到唯一匹配的资产');
+    const parent = parents[0];
+    if (parent.assetId !== assetId) {
+      if (children || changes.totalMode) throw Error('仅支持一级子项');
+      children = [{ assetId, ...changes }];
+      changes = {};
+    }
+    const next = { ...parent, ...changes };
+    if (next.totalMode === 'auto' && changes.amount !== undefined) throw Error('自动汇总时请修改子项金额');
+    if (children) {
+      next.children = [...(parent.children || [])];
+      const seen = new Set();
+      for (const patch of children) {
+        if (!patch.assetId) {
+          next.children.push(newChild(z.strictObject(fields).parse(patch)));
+          continue;
+        }
+        const index = next.children.findIndex(c => c.assetId === patch.assetId);
+        if (index < 0 || seen.has(patch.assetId)) throw Error('子项 ID 无效或重复');
+        seen.add(patch.assetId);
+        next.children[index] = { ...next.children[index], ...patch };
+      }
+    }
+    items[items.indexOf(parent)] = next;
     return assetId;
-  }, input => input.refine(args => args.amount !== undefined || args.notes !== undefined,
-    '至少提供 amount 或 notes'));
+  }, input => input.refine(args => args.amount !== undefined || args.notes !== undefined ||
+    args.children || args.totalMode, '至少提供 amount、notes、children 或 totalMode'));
   mutation('create_snapshot', '使用最新汇率和单位价格重新估值', {}, () => {});
   return tools;
 }

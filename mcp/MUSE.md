@@ -15,7 +15,27 @@
 
 所有持有当前密钥的客户端都将拥有写权限。选择「关闭写入，恢复只读」可关闭连接器写入。重新生成密钥或断开再连接也会恢复只读。如果还要撤回 GitHub App 本身的写权限，请在 GitHub 将 Contents 改回 Read-only。
 
-每次写入先调用 get_assets，用最新 revision 和对应资产的 assetId。新增和更新会直接保存一份新快照，保留旧快照。update_asset 至少传 amount（绝对金额）或 notes（完整备注）之一。省略任一字段会保留原值，传空字符串可清空备注。create_snapshot 用最新汇率重新估值。没有删除接口。遇到超时或冲突，应先重新查询并核对结果，再决定是否重试。回主站编辑前先刷新。
+每次写入先调用 get_assets，用最新 revision 和对应资产的 assetId。新增和更新会直接保存一份新快照，保留旧快照。update_asset 至少传 amount（绝对金额）、notes（完整备注）、children 或 totalMode 之一。省略任一字段会保留原值，传空字符串可清空备注。create_snapshot 用最新汇率重新估值。没有删除接口。遇到超时或冲突，应先重新查询并核对结果，再决定是否重试。回主站编辑前先刷新。
+
+## 账户子项
+
+get_assets 的 snapshot.items 中，每个账户可有一级 children。子项与普通资产一样，包含 assetId、assetName、category、currency、amount 和 notes。父项的 totalMode 为 manual 时沿用账户金额，auto 时按汇率折算后汇总子项。组合总额始终只计父项。已填写账户总额时默认 manual。
+
+可以直接用子项的 assetId 修改金额和备注。想一次更新多笔持仓时，调用 update_asset，传入账户的 assetId 和 children 数组。数组中的已有子项按 ID 更新，未列出的保留。新增子项省略 ID，填写名称、分类、币种和金额。一次调用只生成一份快照。请先查最新持仓，避免重复新增。
+
+```json
+{
+  "revision": "最新版本",
+  "assetId": "账户 ID",
+  "totalMode": "auto",
+  "children": [
+    { "assetId": "已有子项 ID", "amount": 1500, "notes": "已核对" },
+    { "assetName": "现金", "category": "现金", "currency": "USD", "amount": 200 }
+  ]
+}
+```
+
+自动汇总账户仅修改子项金额。使用 add_asset 新建自动汇总账户时可省略父项金额。明细不完整时，请保留 manual 模式，以免漏算账户余额。
 
 ## JSON 接口
 

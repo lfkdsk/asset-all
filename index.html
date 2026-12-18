@@ -430,6 +430,28 @@
         <label>备注（可选）</label>
         <input type="text" id="item-notes" placeholder="备注信息">
       </div>
+      <section class="child-editor">
+        <div class="child-heading"><strong>资产子项</strong>
+          <button type="button" id="toggle-import">批量粘贴</button>
+          <button type="button" id="add-child">＋ 添加</button>
+        </div>
+        <div id="child-import" class="hidden">
+          <textarea id="child-paste" rows="4" aria-label="批量添加子项" placeholder="每行一个名称和金额，可从表格粘贴&#10;NVDA 1500&#10;VOO 800"></textarea>
+          <button type="button" class="btn-secondary btn-full" id="import-children">加入明细</button>
+        </div>
+        <div id="child-controls" class="hidden">
+          <div class="form-group">
+            <select id="total-mode" aria-label="账户金额计算方式">
+              <option value="auto">自动汇总 · 按子项计算</option>
+              <option value="manual">手动总额 · 子项只作明细</option>
+            </select>
+          </div>
+          <div id="child-status" aria-live="polite"></div>
+          <button type="button" id="child-remainder" class="hidden">将差额填为现金</button>
+        </div>
+        <div id="child-list"></div>
+        <button type="button" class="btn-secondary btn-full hidden" id="add-next-child">＋ 继续添加</button>
+      </section>
       <div class="modal-actions">
         <button type="submit" class="btn-primary btn-full" id="btn-item-save">保存</button>
         <button type="button" class="btn-danger btn-full hidden" id="btn-item-delete">删除此资产</button>

@@ -733,26 +733,13 @@ function loadLocalCache() {
 
 function buildSnapshot(items, baseCurrency, exchangeRates, customUnits) {
   const units = customUnits || state.customUnits || [];
-  const processedItems = items.map(item => {
-    const valueInBase = convertToBase(item.amount, item.currency, baseCurrency, exchangeRates, units);
-    const fxRate = item.amount ? valueInBase / item.amount : 1;
-    return {
-      assetId: item.assetId,
-      assetName: item.assetName,
-      category: item.category,
-      currency: item.currency,
-      amount: item.amount,
-      notes: item.notes || '',
-      fxRateToBase: fxRate,
-      valueInBase,
-    };
-  });
+  const processedItems = items.map(item => priceForDisplay(item, baseCurrency, exchangeRates, units));
 
   const totalInBase = processedItems.reduce((sum, i) => sum + i.valueInBase, 0);
 
   // Embed only the custom unit definitions actually referenced — keeps
   // historical snapshots accurate even if unit prices are edited later.
-  const usedCodes = new Set(items.map(i => i.currency));
+  const usedCodes = new Set(items.flatMap(i => [i.currency, ...(i.children || []).map(c => c.currency)]));
   const referencedUnits = units.filter(u => usedCodes.has(u.code))
     .map(u => ({ code: u.code, name: u.name, unitPrice: u.unitPrice, priceCurrency: u.priceCurrency }));
 
@@ -845,7 +832,7 @@ function renderTotalCard() {
     dateEl.textContent = exchangeRates ? `汇率更新：${exchangeRates.date}` : '';
     // Build FX tooltip content: show rates for currencies held by user
     if (exchangeRates) {
-      const heldCurrencies = [...new Set(currentItems.map(i => i.currency))].filter(c => c !== base).sort();
+      const heldCurrencies = [...new Set(currentItems.flatMap(i => [i.currency, ...(i.children || []).map(c => c.currency)]))].filter(c => c !== base).sort();
       if (heldCurrencies.length > 0) {
         fxTooltip.innerHTML = heldCurrencies.map(c => {
           const unit = findCustomUnit(c);
@@ -883,7 +870,8 @@ function renderAssetList() {
   }
   emptyEl.classList.add('hidden');
 
-  listEl.innerHTML = items.map(item => {
+  const expanded = new Set(Array.from(listEl.querySelectorAll('details[open]'), el => el.dataset.parent));
+  function assetRow(item, parent) {
     const category = item.category || '其他';
     const color = CATEGORY_COLORS[category] || CATEGORY_COLORS['其他'];
     const domain = getInstitutionDomain(item.assetName);
@@ -921,7 +909,7 @@ function renderAssetList() {
     }
     const showOrig = item.currency !== base;
     return `
-      <div class="asset-item ${isHistorical ? 'asset-item-readonly' : ''}" data-id="${item.assetId}">
+      <div class="asset-item ${isHistorical ? 'asset-item-readonly' : ''}" data-id="${escHtml(item.assetId)}" data-parent="${escHtml(parent?.assetId || '')}">
         ${iconHtml}
         <div class="asset-info">
           <div class="asset-name">${escHtml(item.assetName)}</div>
@@ -932,6 +920,15 @@ function renderAssetList() {
           ${showOrig ? `<div class="asset-value-orig">${formatAssetAmount(item.amount, item.currency, unitTable)}</div>` : ''}
         </div>
       </div>`;
+  }
+  listEl.innerHTML = items.map(item => {
+    const row = assetRow(item);
+    if (!item.children?.length) return row;
+    const mode = item.totalMode === 'auto' ? '自动汇总' : '手动总额';
+    return row + `<details class="asset-children" data-parent="${escHtml(item.assetId)}" ${expanded.has(item.assetId) ? 'open' : ''}>
+      <summary>${item.children.length} 个子项 · ${mode}</summary>
+      ${item.children.map(child => assetRow(child, item)).join('')}
+    </details>`;
   }).join('');
 
   // Swap to the lettered fallback tile if icon.horse 404s or is blocked.
@@ -953,7 +950,7 @@ function renderAssetList() {
   // Only bind click-to-edit for current items, not historical view
   if (!isHistorical) {
     listEl.querySelectorAll('.asset-item').forEach(el => {
-      el.addEventListener('click', () => openEditModal(el.dataset.id));
+      el.addEventListener('click', () => openEditModal(el.dataset.parent || el.dataset.id, el.dataset.parent ? el.dataset.id : null));
     });
   }
 }
@@ -1154,6 +1151,13 @@ function renderSaveButton() {
 }
 
 function renderAll() {
+  if (state.config && !state.viewingSnapshot) {
+    state.currentItems = state.currentItems.map(item => {
+      if (!item.children?.length) return item;
+      try { return priceForDisplay(item, state.config.baseCurrency, state.exchangeRates, state.customUnits); }
+      catch { return item; } // Offline: retain the last saved amount until FX is available.
+    });
+  }
   renderTotalCard();
   renderAssetList();
 
@@ -1326,6 +1330,189 @@ function currencyOptionsHtml(selected) {
 
 // ─── Modals ───────────────────────────────────────────────────────────────────
 
+const itemField = id => document.getElementById(id);
+
+// Keep the zero-build browser copy aligned with mcp/asset-values.js (tested).
+function priceAsset(item, rate) {
+  const fxRateToBase = rate(item.currency);
+  const children = item.children || [];
+  if (!Number.isFinite(fxRateToBase) || fxRateToBase < 0) throw Error('无效汇率或单价');
+  if (!children.length) {
+    if (item.totalMode === 'auto') throw Error('自动汇总至少需要一个子项');
+    const valueInBase = item.amount * fxRateToBase;
+    if (!Number.isFinite(item.amount) || !Number.isFinite(valueInBase)) throw Error('金额异常');
+    return { ...item, fxRateToBase, valueInBase };
+  }
+  const valued = children.map(child => {
+    if (child.children?.length) throw Error('仅支持一级子项');
+    return priceAsset(child, rate);
+  });
+  const totalMode = item.totalMode || 'manual';
+  const sum = valued.reduce((n, child) => n + child.valueInBase, 0);
+  if (totalMode === 'auto' && !fxRateToBase) throw Error('自动汇总需要有效的账户单价');
+  const amount = totalMode === 'auto' ? sum / fxRateToBase : item.amount;
+  const valueInBase = totalMode === 'auto' ? sum : amount * fxRateToBase;
+  if (![sum, amount, valueInBase].every(Number.isFinite)) throw Error('金额异常');
+  return { ...item, amount, totalMode, children: valued, fxRateToBase, valueInBase };
+}
+
+function priceForDisplay(item, base, rates, units) {
+  return priceAsset(item, code => {
+    const unit = findCustomUnit(code, units);
+    const quote = unit ? unit.priceCurrency : code;
+    if (quote !== base && [quote, base].some(c => c !== rates?.base && !(rates?.rates?.[c] > 0))) {
+      throw Error('缺少 ' + quote + ' / ' + base + ' 汇率，请刷新后再保存');
+    }
+    return convertToBase(1, code, base, rates, units);
+  });
+}
+
+function editorChildren() {
+  return Array.from(itemField('child-list').children, row => ({
+    assetId: row.dataset.id,
+    assetName: row.querySelector('.child-name').value.trim(),
+    category: row.querySelector('.child-category').value,
+    currency: row.querySelector('.child-currency').value,
+    amount: Number(row.querySelector('.child-amount').value),
+    notes: row.querySelector('.child-notes').value.trim(),
+  }));
+}
+
+function addChildRow(child = {}, focus = true) {
+  const row = document.createElement('div');
+  row.className = 'child-row form-group';
+  row.dataset.id = child.assetId || uuid();
+  row.innerHTML = `<div class="child-pair">
+    <input class="child-name" required pattern=".*\\S.*" placeholder="名称" aria-label="子项名称" autocomplete="off">
+    <input class="child-amount" required type="number" min="0" step="0.0001" inputmode="decimal" aria-label="子项金额" placeholder="金额">
+    <button type="button" class="child-remove" aria-label="移除子项">×</button>
+  </div>
+  <details><summary></summary><div class="child-fields">
+    <select class="child-category" aria-label="子项分类">${itemField('item-category').innerHTML}</select>
+    <select class="child-currency" aria-label="子项币种">${currencyOptionsHtml(child.currency || itemField('item-currency').value)}</select>
+    <input class="child-notes" placeholder="备注（可选）" aria-label="子项备注">
+  </div></details>`;
+  const name = row.querySelector('.child-name');
+  name.value = child.assetName || '';
+  row.querySelector('.child-amount').value = child.amount ?? '';
+  row.querySelector('.child-category').value = child.category || itemField('item-category').value;
+  row.querySelector('.child-notes').value = child.notes || '';
+  function label() {
+    const currency = row.querySelector('.child-currency').value;
+    row.querySelector('.child-amount').placeholder = findCustomUnit(currency) ? '数量' : '金额';
+    row.querySelector('summary').textContent = [row.querySelector('.child-category').value,
+      currency, row.querySelector('.child-notes').value || '添加备注'].join(' · ');
+  }
+  row.addEventListener('input', label);
+  label();
+  row.querySelector('.child-remove').onclick = () => {
+    if (child.assetId && !confirm('从当前账户移除此子项？历史快照会保留。')) return;
+    row.remove();
+    refreshBreakdown();
+  };
+  row.querySelector('.child-amount').onkeydown = e => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      if (row.nextElementSibling) {
+        const next = row.nextElementSibling.querySelector('.child-amount');
+        next.focus();
+        next.select();
+      }
+      else addChildRow();
+    }
+  };
+  const list = itemField('child-list');
+  if (!list.children.length && focus) {
+    itemField('total-mode').value = itemField('item-amount').value === '' ? 'auto' : 'manual';
+  }
+  list.append(row);
+  if (focus) {
+    refreshBreakdown();
+    name.focus();
+    row.scrollIntoView({ block: 'nearest' });
+  }
+}
+
+function resetBreakdown(item = {}) {
+  itemField('child-list').replaceChildren();
+  itemField('child-paste').value = '';
+  itemField('child-import').classList.add('hidden');
+  itemField('total-mode').value = item.totalMode || 'manual';
+  itemField('item-amount').dataset.manual = itemField('item-amount').value;
+  itemField('item-amount').readOnly = false;
+  for (const child of item.children || []) addChildRow(child, false);
+  refreshBreakdown();
+}
+
+function refreshBreakdown() {
+  const children = editorChildren();
+  const total = itemField('item-amount');
+  const currency = itemField('item-currency').value;
+  const auto = children.length > 0 && itemField('total-mode').value === 'auto';
+  const status = itemField('child-status');
+  itemField('add-next-child').classList.toggle('hidden', !children.length);
+  itemField('child-controls').classList.toggle('hidden', !children.length);
+  if (auto && !total.readOnly) total.dataset.manual = total.value;
+  if (!auto && total.readOnly) total.value = total.dataset.manual || total.value;
+  total.readOnly = auto;
+  itemField('child-remainder').classList.add('hidden');
+  itemField('btn-item-save').disabled = false;
+  if (!children.length) return;
+  try {
+    const base = state.config.baseCurrency;
+    const priced = priceForDisplay({ amount: Number(total.value), currency, children, totalMode: 'auto' },
+      base, state.exchangeRates, state.customUnits);
+    const sum = Number(priced.amount.toFixed(4));
+    if (auto) total.value = sum;
+    const diff = Number((Number(total.value) - sum).toFixed(4));
+    const fmt = n => formatAssetAmount(n, currency, state.customUnits);
+    status.textContent = children.length + ' 个子项 · 合计 ' + fmt(sum);
+    if (!auto && total.value !== '') {
+      status.textContent += diff === 0 ? ' · 已对齐' :
+        diff > 0 ? ' · 未分配 ' + fmt(diff) : ' · 超出 ' + fmt(-diff);
+      if (diff > 0) {
+        itemField('child-remainder').classList.remove('hidden');
+        itemField('child-remainder').dataset.amount = diff;
+      }
+    }
+  } catch (e) {
+    status.textContent = e.message;
+    itemField('btn-item-save').disabled = true;
+  }
+  refreshItemAmountUi();
+}
+
+function bindBreakdown() {
+  itemField('add-next-child').onclick = () => addChildRow();
+  itemField('add-child').onclick = () => addChildRow();
+  itemField('child-remainder').onclick = e => addChildRow({
+    assetName: '现金', category: '现金', amount: e.currentTarget.dataset.amount,
+  });
+  itemField('child-list').addEventListener('input', refreshBreakdown);
+  itemField('total-mode').onchange = refreshBreakdown;
+  itemField('item-amount').addEventListener('input', refreshBreakdown);
+  itemField('item-currency').addEventListener('change', refreshBreakdown);
+  itemField('toggle-import').onclick = () => {
+    itemField('child-import').classList.toggle('hidden');
+    itemField('child-paste').focus();
+  };
+  itemField('import-children').onclick = () => {
+    const text = itemField('child-paste');
+    const rows = text.value.trim().split(/\r?\n/).filter(line => line.trim()).map(line =>
+      line.trim().match(/^(.+?)\s+((?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,4})?)$/));
+    if (!rows.length || rows.some(row => !row || !Number.isFinite(Number(row[2].replaceAll(',', ''))))) {
+      return showToast('每行请填名称和金额，用空格或制表符分隔');
+    }
+    if (!itemField('child-list').children.length) {
+      itemField('total-mode').value = itemField('item-amount').value === '' ? 'auto' : 'manual';
+    }
+    for (const [, assetName, amount] of rows) addChildRow({ assetName, amount: amount.replaceAll(',', '') }, false);
+    text.value = '';
+    itemField('child-import').classList.add('hidden');
+    refreshBreakdown();
+  };
+}
+
 function openAddModal() {
   const modal = document.getElementById('modal-item');
   populateCurrencySelects();
@@ -1337,12 +1524,14 @@ function openAddModal() {
   document.getElementById('item-amount').value = '';
   document.getElementById('item-notes').value = '';
   document.getElementById('btn-item-delete').classList.add('hidden');
+  resetBreakdown();
   refreshItemAmountUi();
   modal.classList.remove('hidden');
+  modal.querySelector('.modal-sheet').scrollTop = 0;
   setTimeout(() => document.getElementById('item-name').focus(), 100);
 }
 
-function openEditModal(assetId) {
+function openEditModal(assetId, childId) {
   const item = state.currentItems.find(i => i.assetId === assetId);
   if (!item) return;
   const modal = document.getElementById('modal-item');
@@ -1355,8 +1544,16 @@ function openEditModal(assetId) {
   document.getElementById('item-amount').value = item.amount;
   document.getElementById('item-notes').value = item.notes || '';
   document.getElementById('btn-item-delete').classList.remove('hidden');
+  resetBreakdown(item);
   refreshItemAmountUi();
   modal.classList.remove('hidden');
+  modal.querySelector('.modal-sheet').scrollTop = 0;
+  if (childId) {
+    const row = Array.from(itemField('child-list').children).find(el => el.dataset.id === childId);
+    row?.querySelector('.child-amount').focus();
+    row?.querySelector('.child-amount').select();
+    row?.scrollIntoView({ block: 'center' });
+  }
 }
 
 // Switch between "金额" and "数量" mode based on whether the selected currency
@@ -1935,6 +2132,8 @@ function bindEvents() {
   document.getElementById('item-currency').addEventListener('change', refreshItemAmountUi);
   document.getElementById('item-amount').addEventListener('input', refreshItemAmountUi);
 
+  bindBreakdown();
+
   // Item form submit
   document.getElementById('form-item').addEventListener('submit', e => {
     e.preventDefault();
@@ -1948,6 +2147,15 @@ function bindEvents() {
     };
     if (!data.assetName) return;
 
+    const children = editorChildren();
+    if (children.some(c => !c.assetName)) return showToast('请填写子项名称');
+    data.children = children.length ? children : undefined;
+    data.totalMode = children.length ? itemField('total-mode').value : undefined;
+    if (children.length) {
+      try {
+        Object.assign(data, priceForDisplay(data, state.config.baseCurrency, state.exchangeRates, state.customUnits));
+      } catch (e) { return showToast(e.message); }
+    }
     if (assetId) {
       updateItem(assetId, data);
     } else {
@@ -1960,7 +2168,8 @@ function bindEvents() {
   document.getElementById('btn-item-delete').addEventListener('click', () => {
     const assetId = document.getElementById('item-id').value;
     if (!assetId) return;
-    if (confirm(`确定删除「${document.getElementById('item-name').value}」？`)) {
+    const suffix = state.currentItems.find(item => item.assetId === assetId)?.children?.length ? '及其全部子项' : '';
+    if (confirm(`确定删除「${document.getElementById('item-name').value}」${suffix}？`)) {
       deleteItem(assetId);
       closeModal();
     }
@@ -2406,7 +2615,7 @@ async function handleSaveCustomUnit(e) {
     // If renamed, propagate code change to current items.
     if (isEdit && originalCode !== code) {
       let touched = false;
-      state.currentItems.forEach(it => {
+      state.currentItems.flatMap(it => [it, ...(it.children || [])]).forEach(it => {
         if (it.currency === originalCode) { it.currency = code; touched = true; }
       });
       if (touched) markDirty();
@@ -2428,7 +2637,7 @@ async function handleDeleteCustomUnit() {
   const code = document.getElementById('unit-original-code').value;
   if (!code) return;
 
-  const usedByCurrent = state.currentItems.some(i => i.currency === code);
+  const usedByCurrent = state.currentItems.some(i => i.currency === code || i.children?.some(c => c.currency === code));
   if (usedByCurrent) {
     if (!confirm(`仍有当前资产使用「${code}」。删除后这些资产将无法估值，确定继续？`)) return;
   } else {
@@ -2551,13 +2760,9 @@ async function fixHistoricalFx() {
       const snapUnits = snapshot.customUnits || [];
       let changed = false;
       for (const item of snapshot.items) {
-        const newValue = convertToBase(item.amount, item.currency, base, historicalRates, snapUnits);
-        const newRate = item.amount ? newValue / item.amount : 1;
-        if (Math.abs(newRate - (item.fxRateToBase || 1)) > 1e-8) {
-          changed = true;
-        }
-        item.fxRateToBase = newRate;
-        item.valueInBase = newValue;
+        const priced = priceForDisplay(item, base, historicalRates, snapUnits);
+        if (JSON.stringify(priced) !== JSON.stringify(item)) changed = true;
+        Object.assign(item, priced);
       }
 
       if (changed) {
