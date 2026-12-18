@@ -18,7 +18,7 @@ small,a{color:#1762bb}h1{font-size:25px;margin:12px 0}p{color:#4f5f76}
 button,.action,input{border-radius:11px;padding:12px;width:100%;font:inherit;box-sizing:border-box}
 button,.action{display:block;text-align:center;background:#1264cc;color:white;border:0;margin:14px 0;text-decoration:none;cursor:pointer}
 input{border:1px solid #ccd4de;background:#f5f7fb;font:14px monospace}.danger{color:#aa2230;background:#fff1f1}
-</style><main><small>资产总览　/　AI 连接器</small><h1>Muse · 只读访问</h1>
+</style><main><small>资产总览　/　AI 连接器</small><h1>Muse · 访问管理</h1>
 ${body}<p><a href="https://assets.lfkdsk.org/">返回资产总览</a></p></main></html>`,
     { status, headers: { ...headers, ...extra } });
 }
@@ -46,6 +46,18 @@ const redirect = (location, extra = {}) => new Response(null, {
 const denied = () => page('<p>授权已过期或账号不匹配。</p><a href="/manage">重新验证</a>', 403);
 const button = (action, label, cls = '') =>
   `<form method="post" action="/manage/${action}"><button class="${cls}">${label}</button></form>`;
+
+function permissions(app, binding) {
+  if (binding.writeGrant) {
+    return `<p><b>已允许 Muse 修改资产</b> · 每次写入自动保存快照</p>
+${button('disable-write', '关闭写入，恢复只读', 'danger')}`;
+  }
+  return `<p><b>当前只读</b> · 开启后，持有当前密钥的客户端都可新增资产、修改金额和保存快照。不能删除资产。</p>
+<details open><summary>首次开启写入</summary>
+<ol><li><a target="_blank" rel="noopener" href="https://github.com/settings/apps/${app.slug}/permissions">打开 GitHub App 权限</a>，将 Repository permissions 下的 Contents 改为 Read and write，保存。</li>
+<li>在<a target="_blank" rel="noopener" href="https://github.com/settings/installations/${binding.id}">安装设置</a>中确认权限变更。只选择资产仓库。</li></ol></details>
+${button('enable-write', '验证权限并允许 Muse 修改资产')}`;
+}
 
 async function manage(request, env, db, url, send) {
   const { origin, pathname, searchParams } = url;
@@ -102,8 +114,8 @@ async function manage(request, env, db, url, send) {
   const install = `https://github.com/apps/${app.slug}/installations/new`;
   if (request.method === 'GET' && pathname === '/manage') {
     const view = binding?.digest
-      ? `<p>已连接 · ${repo}</p><label>MCP 地址<input readonly value="${origin}/mcp"></label>
-<p>重新生成后旧密钥立即失效。断开连接将拒绝 Muse 的后续请求。</p>
+      ? `<p>已连接 · ${repo}</p>${permissions(app, binding)}<label>MCP 地址<input readonly value="${origin}/mcp"></label>
+<p>重新生成后旧密钥立即失效，新密钥默认只读。断开连接将拒绝 Muse 的后续请求。</p>
 ${button('rotate', '重新生成密钥')}${button('disconnect', '断开连接', 'danger')}`
       : `<p>只勾选 <b>${repo}</b>，允许读取仓库内容。安装后回到此页，生成 Muse 专用密钥。</p>
 <a class="action" href="${install}">1　选择 GitHub 仓库</a>
@@ -113,6 +125,24 @@ ${button('connect', '2　验证安装并生成密钥')}`;
   if (request.method !== 'POST' || request.headers.get('Origin') !== origin) return denied();
   if (pathname === '/manage/disconnect') {
     await db.put('binding', { disconnected: true });
+    return redirect('/manage');
+  }
+  if (binding?.digest && pathname === '/manage/disable-write') {
+    await db.put('binding', { id: binding.id, digest: binding.digest });
+    return redirect('/manage');
+  }
+  if (binding?.digest && pathname === '/manage/enable-write') {
+    try {
+      const id = await installation(app, env, send, true);
+      if (id !== binding.id) return page('<p>安装已变更，请断开后重新连接。</p>', 409);
+      await accessToken(app, id, env, send, true);
+    } catch {
+      return page('<p>无法确认 GitHub 写入权限，未更改设置。请确认 Contents 已设为 Read and write，并批准安装权限变更。</p><a href="/manage">返回检查</a>', 409);
+    }
+    // A disconnect or key change during GitHub verification must win.
+    const current = await db.get('binding');
+    if (current?.digest !== binding.digest || current.writeGrant !== binding.writeGrant) return denied();
+    await db.put('binding', { ...binding, writeGrant: random() });
     return redirect('/manage');
   }
   if (pathname !== (binding?.digest ? '/manage/rotate' : '/manage/connect')) return denied();
@@ -127,10 +157,10 @@ ${button('connect', '2　验证安装并生成密钥')}`;
   }
   const key = random();
   await db.put('binding', { id, digest: hash(key) });
-  return page(`<p>已连接 · ${repo}。请把密钥保存到 Muse 的 MUSE_ASSET_KEY，认证方式选 Bearer。</p>
+  return page(`<p>已连接 · ${repo} · 当前只读。请把密钥保存到 Muse 的 MUSE_ASSET_KEY，认证方式选 Bearer。</p>
 <label>Streamable HTTP 地址<input readonly value="${origin}/mcp"></label>
 <label>专用密钥（仅本次显示）<input readonly value="${key}"></label>
-<p>请勿将密钥粘贴到对话中。</p><a href="/manage">完成并隐藏密钥</a>`);
+<p>请勿将密钥粘贴到对话中。</p><a href="/manage">完成并管理写入权限</a>`);
 }
 
 export async function serve(request, env, db, send = fetch) {
@@ -148,11 +178,32 @@ export async function serve(request, env, db, send = fetch) {
   if (!supplied || !binding?.digest || hash(supplied) !== binding.digest) {
     return Response.json({ error: 'unauthorized' }, { status: 401 });
   }
-  return handle(request, { MUSE_KEY: supplied }, () => ({
+  async function requireWrite() {
+    const current = await db.get('binding');
+    if (!binding.writeGrant || current?.digest !== binding.digest ||
+        current.writeGrant !== binding.writeGrant) throw Error('write_disabled');
+  }
+  return handle(request, { MUSE_KEY: supplied, ASSET_WRITE: binding.writeGrant ? '1' : '0' }, () => ({
     async load() {
       const app = open(await db.get('app'), env.APP_VAULT_KEY);
       const token = await accessToken(app, binding.id, env, send);
       return github(env.ASSET_REPO, env.ASSET_BRANCH ?? 'main', token, send).load();
+    },
+    async save(state, snapshot) {
+      await requireWrite();
+      const app = open(await db.get('app'), env.APP_VAULT_KEY);
+      let token;
+      try {
+        token = await accessToken(app, binding.id, env, send, true);
+      } catch (error) {
+        if (/^(permission|github_(403|404|422))$/.test(error.message)) throw Error('write_disabled');
+        throw error;
+      }
+      const guarded = async (url, options) => {
+        await requireWrite();
+        return send(url, options);
+      };
+      return github(env.ASSET_REPO, env.ASSET_BRANCH ?? 'main', token, guarded).save(state, snapshot);
     },
   }));
 }

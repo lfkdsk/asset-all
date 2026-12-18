@@ -45,6 +45,7 @@ export async function handle(request, env, connect = github) {
     if (!input.success) return json({ error: 'invalid_input' }, 400);
     return json(await tool.execute(input.data));
   } catch (error) {
+    if (error.message === 'write_disabled') return json({ error: 'write_disabled' }, 403);
     if (/版本已变化|GitHub PATCH (409|422)/.test(error.message)) {
       return json({ error: 'revision_conflict' }, 409);
     }

@@ -39,18 +39,20 @@ export function jwt(app) {
   return data + '.' + sign('RSA-SHA256', Buffer.from(data), app.pem).toString('base64url');
 }
 
-export async function installation(app, env, request) {
+export async function installation(app, env, request, write = false) {
   const info = await api('repos/' + env.ASSET_REPO + '/installation', jwt(app), null, request);
   if (String(info.account.id) !== env.OWNER_ID || info.app_id !== app.id ||
       info.repository_selection !== 'selected' || info.suspended_at ||
-      info.permissions.contents !== 'read') throw Error('installation');
+      !['read', 'write'].includes(info.permissions.contents) ||
+      (write && info.permissions.contents !== 'write')) throw Error('installation');
   return info.id;
 }
 
-export async function accessToken(app, id, env, request) {
+export async function accessToken(app, id, env, request, write = false) {
+  const contents = write ? 'write' : 'read';
   const result = await api('app/installations/' + id + '/access_tokens', jwt(app), {
-    repository_ids: [Number(env.REPO_ID)], permissions: { contents: 'read' },
+    repository_ids: [Number(env.REPO_ID)], permissions: { contents },
   }, request);
-  if (!result.token || result.permissions?.contents !== 'read') throw Error('permission');
+  if (!result.token || result.permissions?.contents !== contents) throw Error('permission');
   return result.token;
 }

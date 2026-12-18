@@ -1,4 +1,4 @@
-# Muse 只读连接器
+# Muse 连接器
 
 在主站「设置 → Muse 连接器」进入[管理页](https://muse-asset-ae0658.lfk-dsk.workers.dev/manage)。这是单个仓库所有者使用的独立服务。主站不会把登录令牌传给它。
 
@@ -8,6 +8,14 @@
 4. 在 Muse 中选择 Streamable HTTP，地址为 `https://muse-asset-ae0658.lfk-dsk.workers.dev/mcp`，认证方式为 Bearer Token。仅支持 OAuth 的 MCP 客户端不能直接使用此地址。
 
 管理页通过 GitHub App 再次核验账号，管理会话持续 10 分钟。重新生成会立即替换旧密钥。断开连接会停用所有 Muse 密钥。如需删除 GitHub App 对仓库的授权，请在 [GitHub 安装设置](https://github.com/settings/installations) 卸载。若只卸载应用，请同时在管理页断开连接。
+
+## 允许 Muse 修改资产
+
+默认只读。进入管理页，点击「打开 GitHub App 权限」，在 Repository permissions 中将 Contents 设为 Read and write 并保存。按 GitHub 提示在安装设置中批准变更，仅选择资产仓库。再回到管理页，点击「验证权限并允许 Muse 修改资产」。原密钥继续使用，重新连接 Muse 可刷新工具列表。
+
+所有持有当前密钥的客户端都将拥有写权限。选择「关闭写入，恢复只读」可关闭连接器写入。重新生成密钥或断开再连接也会恢复只读。如果还要撤回 GitHub App 本身的写权限，请在 GitHub 将 Contents 改回 Read-only。
+
+每次写入先调用 get_assets，用最新 revision 和对应资产的 assetId。新增和更新会直接保存一份新快照，保留旧快照。update_asset 设置绝对金额。create_snapshot 用最新汇率重新估值。没有删除接口。遇到超时或冲突，应先重新查询并核对结果，再决定是否重试。回主站编辑前先刷新。
 
 ## JSON 接口
 
@@ -19,7 +27,15 @@
 | /get_assets | `{}` | 最新快照明细及单位 |
 | /get_trends | `{"limit":30}` | 最近 30 份快照，保留每条记录的本位币 |
 
-400 表示参数错误，401 表示密钥无效，404 表示路径不存在或工具未开放。遇到 502 请检查 GitHub 安装权限、分支和快照索引。线上服务只读，写入工具仅适用于单独配置的本地服务。
+写入开启后可额外使用以下接口。
+
+| 路径 | 请求示例 |
+| --- | --- |
+| /add_asset | `{"revision":"最新版本","assetName":"现金","category":"现金","currency":"CNY","amount":100}` |
+| /update_asset | `{"revision":"最新版本","assetId":"资产 ID","amount":120}` |
+| /create_snapshot | `{"revision":"最新版本"}` |
+
+403 表示写权限已失效，409 表示版本冲突。400 表示参数错误，401 表示密钥无效，404 表示路径不存在或工具未开放。遇到 502 请检查 GitHub 安装权限、分支和快照索引。
 
 ## 自行部署
 
@@ -33,4 +49,4 @@ npx wrangler@4 secret put ASSET_REPO
 openssl rand -hex 32 | npx wrangler@4 secret put APP_VAULT_KEY
 ```
 
-ASSET_REPO 使用 owner/repo 格式，分支默认 main，可通过 ASSET_BRANCH 指定。APP_VAULT_KEY 仅在首次部署时生成，请勿直接替换，否则已保存的应用凭据将无法解密。Durable Object 保存加密后的应用凭据、安装 ID 和密钥摘要。每次数据请求都会申请仅限指定仓库的只读安装令牌。无需配置 PAT。GitHub 合并不会自动部署 Worker。
+ASSET_REPO 使用 owner/repo 格式，分支默认 main，可通过 ASSET_BRANCH 指定。APP_VAULT_KEY 仅在首次部署时生成，请勿直接替换，否则已保存的应用凭据将无法解密。Durable Object 保存加密后的应用凭据、安装 ID 和密钥摘要。读取使用只读安装令牌。保存时单独申请仅限指定仓库的写入令牌。无需配置 PAT。GitHub 合并不会自动部署 Worker。

@@ -97,3 +97,85 @@ test('GitHub auth and data requests reject redirects without following them in W
   await assert.rejects(github('test/private', 'main', 'dummy', redirect).load(), /GET 307/);
   assert.equal(calls, 3);
 });
+
+test('owner opt-in gates both MCP and JSON writes and stops revoked writes before publication', async () => {
+  const { seal, hash } = await import('./app-auth.js');
+  const key = 'a'.repeat(64);
+  const data = new Map([
+    ['binding', { id: 88, digest: hash(key) }],
+    ['app', seal({ id: 9, slug: 'private-app', pem, client_id: 'client' }, env.APP_VAULT_KEY)],
+  ]);
+  const db = { get: k => data.get(k), put: (k,v) => data.set(k,v) };
+  const owner = '__Host-muse=' + seal({ kind: 'owner', until: Date.now()+60000 }, env.APP_VAULT_KEY);
+  let permission = 'read', published = 0, revoke = false, writes = 0;
+  const send = async (url, opts) => {
+    const path = new URL(url).pathname;
+    const body = opts.body && JSON.parse(opts.body);
+    if (path.endsWith('/installation')) return Response.json({
+      account: { id: 123 }, app_id: 9, id: 88, permissions: { contents: permission },
+      repository_selection: 'selected',
+    });
+    if (path.endsWith('/access_tokens')) {
+      assert.deepEqual(body.repository_ids, [789]);
+      const level = body.permissions.contents;
+      if (level === 'write') {
+        if (permission !== 'write') return new Response(null, {status: 422});
+        writes++;
+      }
+      return Response.json({ token: level, permissions: body.permissions });
+    }
+    assert.equal(opts.headers.Authorization, opts.method === 'GET' ? 'Bearer read' : 'Bearer write');
+    if (path.endsWith('/commits/main')) return Response.json({ sha: 'rev', commit: { tree: {sha:'root'} } });
+    if (path.endsWith('/git/trees/root')) return Response.json({tree:[]});
+    if (path.endsWith('/git/trees')) {
+      assert.equal(body.tree.length, 2);
+      assert.equal(JSON.parse(body.tree[0].content).totalInBase, 50);
+      return Response.json({sha:'newtree'});
+    }
+    if (path.endsWith('/git/commits')) {
+      if (revoke) await post('/manage/disable-write');
+      return Response.json({sha:'newrev'});
+    }
+    if (path.endsWith('/git/refs/heads/main')) {
+      assert.equal(body.force, false);
+      published++;
+      return Response.json({});
+    }
+    if (path.endsWith('/index.json')) return Response.json({});
+    throw Error('unexpected request');
+  };
+  const post = (path, body = {}, cookie = owner) => serve(new Request(origin + path, {
+    method:'POST', body:JSON.stringify(body), headers: {
+      origin, cookie, Authorization:'Bearer ' + key, 'Content-Type':'application/json',
+      Accept:'application/json, text/event-stream',
+    },
+  }), env, db, send);
+  const rpc = async (method, params = {}) => (await post('/mcp', {jsonrpc:'2.0',id:1,method,params})).json();
+  const tools = async () => (await rpc('tools/list')).result.tools.map(t => t.name);
+  const add = { assetName:'测试', amount:50, currency:'CNY', category:'现金', revision:'rev' };
+  assert.equal((await tools()).length, 3);
+  assert.equal((await post('/add_asset', add)).status, 404);
+  assert.equal((await post('/manage/enable-write', {}, '')).status, 403);
+  assert.equal((await post('/manage/enable-write')).status, 409);
+  permission = 'write';
+  assert.equal((await tools()).length, 3);
+  assert.equal((await post('/manage/enable-write')).status, 303);
+  assert.equal((await tools()).length, 6);
+  assert.equal((await post('/get_summary')).status, 200);
+  assert.equal((await post('/add_asset', {...add, revision:'old'})).status, 409);
+  assert.equal(writes, 1);
+  assert.equal((await post('/add_asset', add)).status, 200);
+  assert.ok(!(await rpc('tools/call',{name:'add_asset',arguments:add})).result.isError);
+  assert.equal(published, 2);
+  permission = 'read';
+  assert.equal((await post('/add_asset', add)).status, 403);
+  permission = 'write';
+  revoke = true;
+  assert.equal((await post('/add_asset', add)).status, 403);
+  assert.equal(published, 2);
+  assert.equal((await tools()).length, 3);
+  assert.equal((await post('/manage/enable-write')).status, 303);
+  assert.equal((await post('/manage/rotate')).status, 200);
+  assert.ok(!data.get('binding').writeGrant);
+  assert.equal((await post('/add_asset', add)).status, 401);
+});
