@@ -20,7 +20,7 @@ export function open(encoded, secret) {
 export async function api(path, token, body, request = fetch) {
   const res = await request(path === 'oauth' ? 'https://github.com/login/oauth/access_token'
     : 'https://api.github.com/' + path, {
-    method: body ? 'POST' : 'GET', redirect: 'error', signal: AbortSignal.timeout(15000),
+    method: body ? 'POST' : 'GET', redirect: 'manual', signal: AbortSignal.timeout(15000),
     headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'asset-all-muse',
       ...(path === 'oauth' ? { Accept: 'application/json' } : {}),
       ...(token ? { Authorization: 'Bearer ' + token } : {}),

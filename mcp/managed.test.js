@@ -81,3 +81,19 @@ test('private app setup, login, scoped reads, rotation and disconnect', async ()
   assert.equal((await visit('/manage/disconnect','POST')).status, 303);
   assert.equal((await query(next)).status, 401);
 });
+
+test('GitHub auth and data requests reject redirects without following them in Workers', async () => {
+  const { api } = await import('./app-auth.js');
+  const { github } = await import('./github.js');
+  let calls = 0;
+  async function redirect(url, options) {
+    calls++;
+    // Workers supports manual and follow only. Never follow with a bearer token.
+    assert.equal(options.redirect, 'manual');
+    return Response.redirect('https://example.org/moved', 307);
+  }
+  await assert.rejects(api('app-manifests/mock/conversions', null, {}, redirect), /github_307/);
+  await assert.rejects(api('oauth', null, { code: 'mock' }, redirect), /github_307/);
+  await assert.rejects(github('test/private', 'main', 'dummy', redirect).load(), /GET 307/);
+  assert.equal(calls, 3);
+});

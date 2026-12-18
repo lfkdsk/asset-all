@@ -6,7 +6,7 @@ export function github(repo, branch, token, request = fetch) {
   const ref = branch.split('/').map(encodeURIComponent).join('/');
   async function api(path, method = 'GET', data) {
     const res = await request(`https://api.github.com/repos/${repo}/${path}`, {
-      method, redirect: 'error', signal: AbortSignal.timeout(20000),
+      method, redirect: 'manual', signal: AbortSignal.timeout(20000),
       headers: { 'User-Agent': 'asset-all-mcp', Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
       body: JSON.stringify(data),
     });
