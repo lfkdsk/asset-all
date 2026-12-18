@@ -4,7 +4,7 @@
 
 ## MCP 接入
 
-通过[本地 MCP Server](mcp/README.md) 查询资产、汇总和趋势。可按需开启新增资产、更新金额和保存快照。
+通过 [Muse 连接器](mcp/MUSE.md) 或 [本地 MCP Server](mcp/README.md) 查询资产、汇总和趋势。可按需开启新增资产、更新金额和保存快照。
 
 ## 功能特性
 

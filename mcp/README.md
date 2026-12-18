@@ -1,5 +1,7 @@
 # Asset All MCP Server
 
+远程接入请看 [Muse 连接器部署和调用说明](MUSE.md)，支持 JSON POST 和 Streamable HTTP MCP。
+
 本地 stdio 服务，使用 Node.js 20+。直接连接应用设置中的 GitHub **资产数据仓库**，看不到浏览器或手机里未保存的修改。请仅连接可信客户端，工具结果包含余额和备注。
 
 ## 安装

@@ -7,7 +7,7 @@ export function github(repo, branch, token, request = fetch) {
   async function api(path, method = 'GET', data) {
     const res = await request(`https://api.github.com/repos/${repo}/${path}`, {
       method, redirect: 'error', signal: AbortSignal.timeout(20000),
-      headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+      headers: { 'User-Agent': 'asset-all-mcp', Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
       body: JSON.stringify(data),
     });
     if (!res.ok) throw Error(`GitHub ${method} ${res.status}，请检查权限并重新读取最新快照`);
