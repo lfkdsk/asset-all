@@ -4,7 +4,7 @@
 
 ## MCP 接入
 
-通过 [Muse 连接器](mcp/MUSE.md) 或 [本地 MCP Server](mcp/README.md) 查询资产、汇总和趋势。可按需开启新增资产、更新金额和保存快照。
+通过 [Muse 连接器](mcp/MUSE.md) 或 [本地 MCP Server](mcp/README.md) 查询资产、汇总和趋势。Muse 仅提供只读查询，本地 MCP 可按需开启新增资产、更新金额和保存快照。
 
 ## 功能特性
 
@@ -118,7 +118,7 @@ OAuth 走的是统一的 [lfkdsk-auth Worker](https://auth.lfkdsk.org/)，前端
 ## 隐私与安全
 
 - **数据完全自托管**：所有资产数据存储在你自己的 GitHub 私有仓库中
-- **无第三方数据后端**：应用纯前端运行，资产数据不经过任何中间服务器
+- **无第三方数据后端**：应用纯前端运行，主站直连 GitHub。启用 Muse 后，通过连接器查询的数据会经过独立的 Cloudflare Worker 并返回给 Muse
 - **OAuth 中转层最小化**：仅用一个共享的 Cloudflare Worker（[lfkdsk-auth](https://github.com/lfkdsk/lfkdsk-auth)）持有 OAuth `client_secret` 并把 `code` 换成 `access_token`。换出的 token 通过 URL fragment 直接交给浏览器，Worker 不持久化任何凭据
 - **Token 本地存储**：GitHub Token 仅保存在浏览器 localStorage 中
 - **建议使用私有仓库**，并优先使用 fine-grained Token 仅授权该仓库的 Contents 读写

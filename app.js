@@ -1396,8 +1396,12 @@ function closeModal() {
   document.getElementById('autocomplete-list').classList.add('hidden');
 }
 
+const MUSE_MANAGER = 'https://muse-asset-ae0658.lfk-dsk.workers.dev/manage';
+
 function openSettings() {
   const cfg = state.config || {};
+  document.getElementById('muse-section').classList.toggle('hidden',
+    cfg.owner?.toLowerCase() !== 'lfkdsk');
   document.getElementById('settings-token').value = cfg.token || '';
   document.getElementById('settings-owner').value = cfg.owner || '';
   document.getElementById('settings-repo').value = cfg.repo || '';
@@ -1893,6 +1897,14 @@ function bindEvents() {
 
   // Header buttons
   document.getElementById('btn-settings').addEventListener('click', openSettings);
+  document.getElementById('btn-muse').addEventListener('click', async () => {
+    if (isNativePlatform()) {
+      try { await capPlugin('Browser').open({ url: MUSE_MANAGER }); }
+      catch { showToast('无法打开 Muse 管理页'); }
+    } else {
+      window.open(MUSE_MANAGER, '_blank', 'noopener,noreferrer');
+    }
+  });
   document.getElementById('btn-refresh').addEventListener('click', async () => {
     showToast('刷新中...');
     await loadData();

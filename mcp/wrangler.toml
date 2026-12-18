@@ -1,8 +1,20 @@
-name = "muse-asset-all"
-main = "worker.js"
+name = "muse-asset-ae0658"
+main = "entry.js"
 compatibility_date = "2026-01-01"
 compatibility_flags = ["nodejs_compat"]
 preview_urls = false
 
 [observability]
 enabled = false
+
+[vars]
+OWNER_ID = "11584398"
+REPO_ID = "1182555658"
+
+[[durable_objects.bindings]]
+name = "ACCOUNT"
+class_name = "MuseAccount"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["MuseAccount"]
