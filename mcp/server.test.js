@@ -144,6 +144,32 @@ test('MCP calls against a simulated GitHub data branch', async t => {
   }
   assert.equal((await call('get_assets')).snapshot, null);
   assert.deepEqual(await call('get_trends'), []);
+  const first = await call('batch_update_assets', { revision:String(revision), replaceToday:true,
+    additions:[{assetName:'现金', amount:10, category:'现金', currency:'CNY'}] });
+  assert.equal(first.replaced, false);
+  const firstFile = files.get('snapshots/' + first.filename);
+  const patch = {updates:[{assetId:first.addedIds[0], amount:20}]};
+  const second = await call('batch_update_assets', {...patch, revision:first.revision, replaceToday:false});
+  assert.notEqual(second.filename, first.filename);
+  const before = (await call('get_assets')).snapshot;
+  const refresh = {revision:second.revision, replaceToday:true,
+    updates:[{assetId:first.addedIds[0], amount:30, notes:'刷新'}]};
+  conflict = true;
+  await call('batch_update_assets', refresh, /409/);
+  assert.deepEqual((await call('get_assets')).snapshot, before);
+  assert.deepEqual((await call('get_trends')).map(e => e.totalInBase), [10,20]);
+  conflict = false;
+  const result = await call('batch_update_assets', refresh);
+  assert.equal(result.replaced, true);
+  assert.equal(result.filename, second.filename);
+  assert.equal(Number(result.revision), Number(second.revision) + 1);
+  assert.equal(files.get('snapshots/' + first.filename), firstFile);
+  const after = (await call('get_assets')).snapshot;
+  assert.equal(after.id, before.id);
+  assert.equal(after.items[0].notes, '刷新');
+  assert.equal(after.totalInBase, 30);
+  assert.deepEqual((await call('get_trends')).map(e => e.totalInBase), [10,30]);
+  await call('batch_update_assets', refresh, /版本/);
   files.set(path, original);
   files.delete('snapshots/index.json');
   await call('get_assets', {}, /不一致/);

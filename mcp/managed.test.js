@@ -108,7 +108,8 @@ test('owner opt-in gates both MCP and JSON writes and stops revoked writes befor
   const db = { get: k => data.get(k), put: (k,v) => data.set(k,v) };
   const owner = '__Host-muse=' + seal({ kind: 'owner', until: Date.now()+60000 }, env.APP_VAULT_KEY);
   let permission = 'read', published = 0, revoke = false, writes = 0;
-  const filename = '2026-01-01_test.json';
+  const date = new Date().toISOString().slice(0,10);
+  const filename = date + '_test.json';
   const del = {revision:'rev', filename, confirm:filename};
   const send = async (url, opts) => {
     const path = new URL(url).pathname;
@@ -132,8 +133,8 @@ test('owner opt-in gates both MCP and JSON writes and stops revoked writes befor
       {path:'snapshots/index.json'}, {path:'snapshots/'+filename,mode:'100644',type:'blob',sha:'blob'},
     ]});
     if (path.includes('/contents/snapshots/')) {
-      const content = path.endsWith('/index.json') ? [{date:'2026-01-01',filename}] :
-        {version:1,baseCurrency:'CNY',items:[]};
+      const content = path.endsWith('/index.json') ? [{date,filename}] :
+        {version:1,id:'test',baseCurrency:'CNY',items:[]};
       return Response.json({encoding:'base64',content:Buffer.from(JSON.stringify(content)).toString('base64')});
     }
     if (path.endsWith('/git/trees')) {
@@ -181,14 +182,17 @@ test('owner opt-in gates both MCP and JSON writes and stops revoked writes befor
   assert.equal(writes, 1);
   assert.equal((await post('/add_asset', add)).status, 200);
   assert.ok(!(await rpc('tools/call',{name:'add_asset',arguments:add})).result.isError);
+  const {revision, ...addition} = add;
+  const refresh = await post('/batch_update_assets', {revision,replaceToday:true,additions:[addition]});
+  assert.equal((await refresh.json()).replaced, true);
   assert.equal((await post('/delete_snapshot', del)).status, 200);
-  assert.equal(published, 3);
+  assert.equal(published, 4);
   permission = 'read';
   assert.equal((await post('/add_asset', add)).status, 403);
   permission = 'write';
   revoke = true;
   assert.equal((await post('/delete_snapshot', del)).status, 403);
-  assert.equal(published, 3);
+  assert.equal(published, 4);
   assert.equal((await tools()).length, 3);
   assert.equal((await post('/manage/enable-write')).status, 303);
   assert.equal((await post('/manage/rotate')).status, 200);

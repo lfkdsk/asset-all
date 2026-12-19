@@ -57,15 +57,27 @@ export function github(repo, branch, token, request = fetch) {
     return commit.sha;
   }
 
-  async function save(state, snapshot) {
+  async function save(state, snapshot, { replaceToday = false } = {}) {
     const { snapshotDate: date, id, totalInBase, baseCurrency } = snapshot;
-    const filename = date + '_' + id + '.json';
+    // Use exactly the same entry that load() selected, including same-day ties.
+    const latest = state.history.at(-1);
+    const replaced = replaceToday && latest?.date === date;
+    const filename = replaced ? latest.filename : date + '_' + id + '.json';
+    if (replaced) {
+      if (!state.snapshot?.id || filename !== date + '_' + state.snapshot.id + '.json') {
+        throw Error('快照 ID 与文件名不一致，无法覆盖');
+      }
+      snapshot = { ...snapshot, id: state.snapshot.id };
+    }
     const entry = { date, totalInBase, baseCurrency, filename };
+    const index = replaced
+      ? state.index.map(e => e.filename === filename ? { ...e, ...entry } : e)
+      : [...state.index, entry];
     const revision = await publish(state, [{
       path: 'snapshots/' + filename, mode: '100644', type: 'blob',
       content: JSON.stringify(snapshot, null, 2),
-    }], [...state.index, entry], 'snapshot: ' + date);
-    return { ...entry, revision };
+    }], index, (replaced ? 'refresh snapshot: ' : 'snapshot: ') + date);
+    return { ...entry, revision, ...(replaceToday ? { replaced } : {}) };
   }
 
   async function trash(state, filename) {

@@ -205,8 +205,8 @@ export async function serve(request, env, db, send = fetch) {
       const token = await accessToken(app, binding.id, env, send);
       return github(env.ASSET_REPO, env.ASSET_BRANCH ?? 'main', token, send).load();
     },
-    async save(state, snapshot) {
-      return (await writableStore()).save(state, snapshot);
+    async save(state, snapshot, options) {
+      return (await writableStore()).save(state, snapshot, options);
     },
     async trash(state, filename) {
       return (await writableStore()).trash(state, filename);

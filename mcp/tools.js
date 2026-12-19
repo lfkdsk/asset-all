@@ -90,15 +90,15 @@ export function createTools(store, { write = false, base, request = fetch } = {}
     const input = z.strictObject({
       revision: z.string().describe('get_assets 返回的 revision'), ...schema,
     });
-    tool(name, description + '，立即保存为新快照。', validate ? validate(input) : input,
-      async (s, { revision, ...args }) => {
+    tool(name, description + '，立即保存快照。', validate ? validate(input) : input,
+      async (s, { revision, replaceToday, ...args }) => {
         if (revision !== s.sha) throw Error('版本已变化，请重新调用 get_assets');
         const items = [...(s.snapshot?.items ?? [])];
         const result = edit(items, args);
         if (!items.length && !s.snapshot?.items?.length) throw Error('请先新增资产');
         const snapshot = await revalue(items, s.units, s.snapshot?.baseCurrency ?? base ?? 'CNY', request);
         if (snapshot.snapshotDate < s.history.at(-1)?.date) throw Error('已有未来日期快照');
-        return { ...await store.save(s, snapshot), ...result };
+        return { ...await store.save(s, snapshot, { replaceToday }), ...result };
       }, false);
   }
   const fields = {
@@ -192,7 +192,8 @@ export function createTools(store, { write = false, base, request = fetch } = {}
   }
   mutation('delete_asset', '按 ID 和原名称移除账户或子项。删除账户包含其全部子项。保留历史快照', deleteFields, remove);
 
-  mutation('batch_update_assets', '批量修改、新增或删除账户和子项。仅按 deletions 明确删除，未列出的资产保留。整批仅生成一份完整快照，无需再调用 create_snapshot', {
+  mutation('batch_update_assets', '批量修改、新增或删除账户和子项。仅按 deletions 明确删除，未列出的资产保留。确认更新今日快照时请传 replaceToday=true，整批仅提交一次，无需再调用 create_snapshot 或 delete_snapshot', {
+    replaceToday: z.boolean().optional().describe('true 覆盖 UTC 今日最新一份并保留文件名，今日无快照则新增。省略或 false 总是新增'),
     updates: z.array(validateUpdate(z.strictObject(updateFields))).optional()
       .describe('按 assetId 修改已有账户或子项。每个 ID 只能出现一次'),
     additions: z.array(z.strictObject(addFields)).optional()

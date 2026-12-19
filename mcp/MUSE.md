@@ -15,15 +15,18 @@
 
 所有持有当前密钥的客户端都将拥有写权限。选择「关闭写入，恢复只读」可关闭连接器写入。重新生成密钥或断开再连接也会恢复只读。如果还要撤回 GitHub App 本身的写权限，请在 GitHub 将 Contents 改回 Read-only。
 
-每次写入先调用 get_assets 获取最新 revision。修改已有资产时还需对应的 assetId。新增和更新会直接保存一份新快照，保留旧快照。update_asset 至少传 amount（绝对金额）、notes（完整备注）、children 或 totalMode 之一。省略任一字段会保留原值，传空字符串可清空备注。create_snapshot 用最新汇率重新估值。遇到超时或冲突，应先重新查询并核对结果，再决定是否重试。回主站编辑前先刷新。
+每次写入先调用 get_assets 获取最新 revision。修改已有资产时还需对应的 assetId。默认新增快照。批量提交可按下文覆盖今日最新一份。update_asset 至少传 amount（绝对金额）、notes（完整备注）、children 或 totalMode 之一。省略任一字段会保留原值，传空字符串可清空备注。create_snapshot 用最新汇率重新估值。遇到超时或冲突，应先重新查询并核对结果，再决定是否重试。回主站编辑前先刷新。
 
 ## 一次更新所有账户
+
+确认更新今日快照时，在 batch_update_assets 顶层传 `replaceToday: true`。按 UTC 日期判断，今天已有快照就只覆盖最新一份，保留原文件名和 ID，其余快照不变。今天没有则新增。返回 replaced 表示是否覆盖。不要再调用 delete_snapshot 或 create_snapshot。需要另存一份时省略此参数或传 false。
 
 用 get_assets 读取 revision 和资产 ID，再用 batch_update_assets 一次提交所有变更。updates 更新账户或子项，additions 新增账户，deletions 删除账户或子项。三个数组可按需省略，至少提供一项变更。数组内字段与对应的单项接口一致，revision 只在最外层传一次。
 
 ```json
 {
   "revision": "最新版本",
+  "replaceToday": true,
   "updates": [
     { "assetId": "银行账户 ID", "amount": 5000 },
     { "assetId": "持仓子项 ID", "amount": 320, "notes": "按月结单核对" }
@@ -95,7 +98,7 @@ get_assets 的 snapshot.items 中，每个账户可有一级 children。子项�
 | /update_asset | `{"revision":"最新版本","assetId":"资产 ID","amount":120,"notes":"已核对月结单"}` |
 | /delete_snapshot | `{"revision":"最新版本","filename":"2026-01-01_example.json","confirm":"2026-01-01_example.json"}` |
 | /delete_asset | `{"revision":"最新版本","assetId":"目标 ID","confirm":"原名称"}` |
-| /batch_update_assets | `{"revision":"最新版本","updates":[{"assetId":"账户 ID","amount":120},{"assetId":"子项 ID","amount":50}]}` |
+| /batch_update_assets | `{"revision":"最新版本","replaceToday":true,"updates":[{"assetId":"账户 ID","amount":120},{"assetId":"子项 ID","amount":50}]}` |
 | /create_snapshot | `{"revision":"最新版本"}` |
 
 403 表示写权限已失效，409 表示版本冲突。400 表示参数错误，401 表示密钥无效，404 表示路径不存在或工具未开放。遇到 502 请检查 GitHub 安装权限、分支和快照索引。
