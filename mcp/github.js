@@ -1,4 +1,4 @@
-// Pin every read to one commit. Publish both files with one fast-forward.
+// Pin every read to one commit. Publish all changes with one fast-forward.
 export function github(repo, branch, token, request = fetch) {
   if (!/^[\w.-]+\/[\w.-]+$/.test(repo ?? '') || !token || !branch) {
     throw Error('请设置 ASSET_REPO=owner/repo、ASSET_TOKEN 和有效分支');
@@ -40,26 +40,50 @@ export function github(repo, branch, token, request = fetch) {
       last && read('snapshots/' + last.filename), read('config/custom-units.json'),
     ]);
     if (last && (snapshot.version !== 1 || !Array.isArray(snapshot.items))) throw Error('快照格式错误');
-    return { sha, tree, index, history, snapshot, units };
+    const blobs = new Map(listing.tree.map(f => [f.path, f]));
+    return { sha, tree, index, history, snapshot, units, blobs };
+  }
+
+  async function publish(state, changes, index, message) {
+    const tree = await api('git/trees', 'POST', {
+      base_tree: state.tree,
+      tree: [...changes, { path: 'snapshots/index.json', mode: '100644', type: 'blob',
+        content: JSON.stringify(index, null, 2) }],
+    });
+    const commit = await api('git/commits', 'POST', {
+      message, tree: tree.sha, parents: [state.sha],
+    });
+    await api('git/refs/heads/' + ref, 'PATCH', { sha: commit.sha, force: false });
+    return commit.sha;
   }
 
   async function save(state, snapshot) {
     const { snapshotDate: date, id, totalInBase, baseCurrency } = snapshot;
     const filename = date + '_' + id + '.json';
     const entry = { date, totalInBase, baseCurrency, filename };
-    const file = (name, value) => ({
-      path: 'snapshots/' + name, mode: '100644', type: 'blob',
-      content: JSON.stringify(value, null, 2),
-    });
-    const tree = await api('git/trees', 'POST', {
-      base_tree: state.tree,
-      tree: [file(filename, snapshot), file('index.json', [...state.index, entry])],
-    });
-    const commit = await api('git/commits', 'POST', {
-      message: 'snapshot: ' + date, tree: tree.sha, parents: [state.sha],
-    });
-    await api('git/refs/heads/' + ref, 'PATCH', { sha: commit.sha, force: false });
-    return { ...entry, revision: commit.sha };
+    const revision = await publish(state, [{
+      path: 'snapshots/' + filename, mode: '100644', type: 'blob',
+      content: JSON.stringify(snapshot, null, 2),
+    }], [...state.index, entry], 'snapshot: ' + date);
+    return { ...entry, revision };
   }
-  return { load, save };
+
+  async function trash(state, filename) {
+    const path = 'snapshots/' + filename;
+    const target = 'snapshots/trash/' + filename;
+    const blob = state.blobs.get(path);
+    if (!state.index.some(e => e.filename === filename) || blob?.type !== 'blob' ||
+        blob.mode !== '100644' || !blob.sha || state.blobs.has(target)) {
+      throw Error('快照文件异常或回收站已有同名文件');
+    }
+    // Reuse the exact blob pinned by load(), including any unknown fields.
+    const index = state.index.filter(e => e.filename !== filename);
+    const revision = await publish(state, [
+      { path: target, mode: blob.mode, type: 'blob', sha: blob.sha },
+      { path, mode: blob.mode, type: 'blob', sha: null },
+    ], index, 'trash: ' + filename);
+    return { revision, filename, remaining: index.length,
+      latest: state.history.filter(e => e.filename !== filename).at(-1) ?? null };
+  }
+  return { load, save, trash };
 }

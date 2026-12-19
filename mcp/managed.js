@@ -49,10 +49,10 @@ const button = (action, label, cls = '') =>
 
 function permissions(app, binding) {
   if (binding.writeGrant) {
-    return `<p><b>已允许 Muse 增删和修改资产</b> · 每次写入自动保存快照</p>
+    return `<p><b>已允许 Muse 增删和修改资产</b> · 也可将指定快照移至回收站</p>
 ${button('disable-write', '关闭写入，恢复只读', 'danger')}`;
   }
-  return `<p><b>当前只读</b> · 开启后，持有当前密钥的客户端都可新增、修改或删除账户和子项，历史快照保留。</p>
+  return `<p><b>当前只读</b> · 开启后，持有当前密钥的客户端都可新增、修改或删除账户和子项，也可将指定快照移至回收站。</p>
 <details open><summary>首次开启写入</summary>
 <ol><li><a target="_blank" rel="noopener" href="https://github.com/settings/apps/${app.slug}/permissions">打开 GitHub App 权限</a>，将 Repository permissions 下的 Contents 改为 Read and write，保存。</li>
 <li>在<a target="_blank" rel="noopener" href="https://github.com/settings/installations/${binding.id}">安装设置</a>中确认权限变更。只选择资产仓库。</li></ol></details>
@@ -183,6 +183,22 @@ export async function serve(request, env, db, send = fetch) {
     if (!binding.writeGrant || current?.digest !== binding.digest ||
         current.writeGrant !== binding.writeGrant) throw Error('write_disabled');
   }
+  async function writableStore() {
+    await requireWrite();
+    const app = open(await db.get('app'), env.APP_VAULT_KEY);
+    let token;
+    try {
+      token = await accessToken(app, binding.id, env, send, true);
+    } catch (error) {
+      if (/^(permission|github_(403|404|422))$/.test(error.message)) throw Error('write_disabled');
+      throw error;
+    }
+    const guarded = async (url, options) => {
+      await requireWrite();
+      return send(url, options);
+    };
+    return github(env.ASSET_REPO, env.ASSET_BRANCH ?? 'main', token, guarded);
+  }
   return handle(request, { MUSE_KEY: supplied, ASSET_WRITE: binding.writeGrant ? '1' : '0' }, () => ({
     async load() {
       const app = open(await db.get('app'), env.APP_VAULT_KEY);
@@ -190,20 +206,10 @@ export async function serve(request, env, db, send = fetch) {
       return github(env.ASSET_REPO, env.ASSET_BRANCH ?? 'main', token, send).load();
     },
     async save(state, snapshot) {
-      await requireWrite();
-      const app = open(await db.get('app'), env.APP_VAULT_KEY);
-      let token;
-      try {
-        token = await accessToken(app, binding.id, env, send, true);
-      } catch (error) {
-        if (/^(permission|github_(403|404|422))$/.test(error.message)) throw Error('write_disabled');
-        throw error;
-      }
-      const guarded = async (url, options) => {
-        await requireWrite();
-        return send(url, options);
-      };
-      return github(env.ASSET_REPO, env.ASSET_BRANCH ?? 'main', token, guarded).save(state, snapshot);
+      return (await writableStore()).save(state, snapshot);
+    },
+    async trash(state, filename) {
+      return (await writableStore()).trash(state, filename);
     },
   }));
 }

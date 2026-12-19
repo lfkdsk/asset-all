@@ -47,7 +47,7 @@ export function createTools(store, { write = false, base, request = fetch } = {}
   function tool(name, description, inputSchema, run, readOnlyHint = true) {
     tools.set(name, {
       description, inputSchema,
-      annotations: { readOnlyHint, destructiveHint: ['delete_asset', 'batch_update_assets'].includes(name), openWorldHint: true },
+      annotations: { readOnlyHint, destructiveHint: ['delete_asset', 'delete_snapshot', 'batch_update_assets'].includes(name), openWorldHint: true },
       execute: async args => run(await store.load(), args),
     });
   }
@@ -68,6 +68,24 @@ export function createTools(store, { write = false, base, request = fetch } = {}
     (s, { limit }) => s.history.slice(-limit));
 
   if (!write) return tools;
+  const filename = z.string().regex(/^\d{4}-\d\d-\d\d_[\w-]+\.json$/);
+  tool('delete_snapshot', '仅在用户明确要求时，将指定的一份快照移至回收站，不生成新快照。删除最新快照后回退到上一份，删除唯一快照后资产为空。同日多份须先确认目标。',
+    z.strictObject({
+      revision: z.string().min(1).describe('get_assets 返回的最新 revision'),
+      filename: filename.describe('get_trends 返回的完整 filename，不能只传日期'),
+      confirm: filename.describe('再次原样填写目标 filename'),
+    }), async (s, { revision, filename, confirm }) => {
+      if (revision !== s.sha) throw Error('版本已变化，请重新调用 get_assets');
+      if (confirm !== filename) throw new DeleteInputError('请核对快照文件名');
+      if (s.history.filter(e => e.filename === filename).length !== 1) {
+        throw new DeleteInputError('找不到唯一匹配的快照');
+      }
+      if (s.blobs?.has('snapshots/trash/' + filename)) {
+        throw new DeleteInputError('回收站已有同名文件');
+      }
+      return store.trash(s, filename);
+    }, false);
+
   function mutation(name, description, schema, edit, validate) {
     const input = z.strictObject({
       revision: z.string().describe('get_assets 返回的 revision'), ...schema,

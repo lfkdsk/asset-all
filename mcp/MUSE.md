@@ -15,7 +15,7 @@
 
 所有持有当前密钥的客户端都将拥有写权限。选择「关闭写入，恢复只读」可关闭连接器写入。重新生成密钥或断开再连接也会恢复只读。如果还要撤回 GitHub App 本身的写权限，请在 GitHub 将 Contents 改回 Read-only。
 
-每次写入先调用 get_assets，用最新 revision 和对应资产的 assetId。新增和更新会直接保存一份新快照，保留旧快照。update_asset 至少传 amount（绝对金额）、notes（完整备注）、children 或 totalMode 之一。省略任一字段会保留原值，传空字符串可清空备注。create_snapshot 用最新汇率重新估值。遇到超时或冲突，应先重新查询并核对结果，再决定是否重试。回主站编辑前先刷新。
+每次写入先调用 get_assets 获取最新 revision。修改已有资产时还需对应的 assetId。新增和更新会直接保存一份新快照，保留旧快照。update_asset 至少传 amount（绝对金额）、notes（完整备注）、children 或 totalMode 之一。省略任一字段会保留原值，传空字符串可清空备注。create_snapshot 用最新汇率重新估值。遇到超时或冲突，应先重新查询并核对结果，再决定是否重试。回主站编辑前先刷新。
 
 ## 一次更新所有账户
 
@@ -38,6 +38,20 @@
 ```
 
 未列出的账户和子项会保留。系统统一重新估值，整批只提交一份完整快照及索引，不要再调用 create_snapshot。结果含新版本、快照文件名、总额和 updatedIds、addedIds、deletedIds。若任一项校验失败或发生版本冲突，整批不发布。不要在同一批重复操作同一 ID，也不要同时删除账户和操作其子项。
+
+## 删除快照
+
+仅在用户明确要求删除某一份快照时调用 `delete_snapshot`。先用 `get_assets` 取得 revision，再用 `get_trends` 查找完整的 filename。若同一天有多份且目标不明确，先列出总额、币种和文件名让用户选择。confirm 必须逐字重复 filename。
+
+```json
+{
+  "revision": "get_assets 返回的版本",
+  "filename": "2026-01-01_example.json",
+  "confirm": "2026-01-01_example.json"
+}
+```
+
+一次提交将原文件移至 `snapshots/trash/` 并更新索引，不重估、不生成新快照、不覆盖回收站中的同名文件。返回 revision、filename、剩余数量 remaining 和最新索引记录 latest。删除最新快照后，get_assets 将读取上一份；删除唯一快照后，latest 和 snapshot 都为 null。遇到冲突先重新读取并核对目标。删除账户或子项请用 delete_asset。
 
 ## 删除资产
 
@@ -79,6 +93,7 @@ get_assets 的 snapshot.items 中，每个账户可有一级 children。子项�
 | --- | --- |
 | /add_asset | `{"revision":"最新版本","assetName":"现金","category":"现金","currency":"CNY","amount":100}` |
 | /update_asset | `{"revision":"最新版本","assetId":"资产 ID","amount":120,"notes":"已核对月结单"}` |
+| /delete_snapshot | `{"revision":"最新版本","filename":"2026-01-01_example.json","confirm":"2026-01-01_example.json"}` |
 | /delete_asset | `{"revision":"最新版本","assetId":"目标 ID","confirm":"原名称"}` |
 | /batch_update_assets | `{"revision":"最新版本","updates":[{"assetId":"账户 ID","amount":120},{"assetId":"子项 ID","amount":50}]}` |
 | /create_snapshot | `{"revision":"最新版本"}` |

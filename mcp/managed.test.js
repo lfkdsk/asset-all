@@ -108,6 +108,8 @@ test('owner opt-in gates both MCP and JSON writes and stops revoked writes befor
   const db = { get: k => data.get(k), put: (k,v) => data.set(k,v) };
   const owner = '__Host-muse=' + seal({ kind: 'owner', until: Date.now()+60000 }, env.APP_VAULT_KEY);
   let permission = 'read', published = 0, revoke = false, writes = 0;
+  const filename = '2026-01-01_test.json';
+  const del = {revision:'rev', filename, confirm:filename};
   const send = async (url, opts) => {
     const path = new URL(url).pathname;
     const body = opts.body && JSON.parse(opts.body);
@@ -126,8 +128,19 @@ test('owner opt-in gates both MCP and JSON writes and stops revoked writes befor
     }
     assert.equal(opts.headers.Authorization, opts.method === 'GET' ? 'Bearer read' : 'Bearer write');
     if (path.endsWith('/commits/main')) return Response.json({ sha: 'rev', commit: { tree: {sha:'root'} } });
-    if (path.endsWith('/git/trees/root')) return Response.json({tree:[]});
+    if (path.endsWith('/git/trees/root')) return Response.json({tree:[
+      {path:'snapshots/index.json'}, {path:'snapshots/'+filename,mode:'100644',type:'blob',sha:'blob'},
+    ]});
+    if (path.includes('/contents/snapshots/')) {
+      const content = path.endsWith('/index.json') ? [{date:'2026-01-01',filename}] :
+        {version:1,baseCurrency:'CNY',items:[]};
+      return Response.json({encoding:'base64',content:Buffer.from(JSON.stringify(content)).toString('base64')});
+    }
     if (path.endsWith('/git/trees')) {
+      if (body.tree.length === 3) {
+        assert.equal(body.tree[0].sha, 'blob');
+        return Response.json({sha:'trashed'});
+      }
       assert.equal(body.tree.length, 2);
       assert.equal(JSON.parse(body.tree[0].content).totalInBase, 50);
       return Response.json({sha:'newtree'});
@@ -160,21 +173,22 @@ test('owner opt-in gates both MCP and JSON writes and stops revoked writes befor
   permission = 'write';
   assert.equal((await tools()).length, 3);
   assert.equal((await post('/manage/enable-write')).status, 303);
-  assert.equal((await tools()).length, 8);
+  assert.equal((await tools()).length, 9);
   const destructive = (await rpc('tools/list')).result.tools.filter(t => t.annotations.destructiveHint);
-  assert.deepEqual(destructive.map(t => t.name).sort(), ['batch_update_assets', 'delete_asset']);
+  assert.deepEqual(destructive.map(t => t.name).sort(), ['batch_update_assets', 'delete_asset', 'delete_snapshot']);
   assert.equal((await post('/get_summary')).status, 200);
   assert.equal((await post('/add_asset', {...add, revision:'old'})).status, 409);
   assert.equal(writes, 1);
   assert.equal((await post('/add_asset', add)).status, 200);
   assert.ok(!(await rpc('tools/call',{name:'add_asset',arguments:add})).result.isError);
-  assert.equal(published, 2);
+  assert.equal((await post('/delete_snapshot', del)).status, 200);
+  assert.equal(published, 3);
   permission = 'read';
   assert.equal((await post('/add_asset', add)).status, 403);
   permission = 'write';
   revoke = true;
-  assert.equal((await post('/add_asset', add)).status, 403);
-  assert.equal(published, 2);
+  assert.equal((await post('/delete_snapshot', del)).status, 403);
+  assert.equal(published, 3);
   assert.equal((await tools()).length, 3);
   assert.equal((await post('/manage/enable-write')).status, 303);
   assert.equal((await post('/manage/rotate')).status, 200);

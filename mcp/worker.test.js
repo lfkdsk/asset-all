@@ -87,3 +87,15 @@ test('delete_asset needs write access, revision and exact name', async () => {
   assert.equal((await send('delete_asset',{...input,revision:'old'},write)).status,409);
   assert.equal((await (await send('delete_asset',input,write)).json()).error,'invalid_delete');
 });
+
+test('delete_snapshot is write-only and requires an exact indexed filename', async () => {
+  const write = { ...env, ASSET_WRITE: '1' };
+  const filename = '2026-01-01_test.json';
+  const input = {revision:'current',filename,confirm:filename};
+  assert.equal((await send('delete_snapshot',input)).status,404);
+  assert.equal((await send('delete_snapshot',{...input,revision:'old'},write)).status,409);
+  for (const patch of [{confirm:undefined},{filename:'../index.json'},{filename:'2026-01-01'}]) {
+    assert.equal((await (await send('delete_snapshot',{...input,...patch},write)).json()).error,'invalid_input');
+  }
+  assert.equal((await (await send('delete_snapshot',input,write)).json()).error,'invalid_delete');
+});

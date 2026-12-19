@@ -27,6 +27,7 @@ export async function handle(request, env, connect = github) {
     const backend = () => connect(env.ASSET_REPO, env.ASSET_BRANCH ?? 'main', env.ASSET_TOKEN);
     const store = {
       load: () => backend().load(),
+      trash: (...args) => backend().trash(...args),
       save: (...args) => backend().save(...args),
     };
     if (path === 'mcp') {

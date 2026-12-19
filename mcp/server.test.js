@@ -26,14 +26,15 @@ test('MCP calls against a simulated GitHub data branch', async t => {
     const path = new URL(url).pathname.replace('/repos/test/data/', '');
     const body = options.body && JSON.parse(options.body);
     if (path === 'commits/main') return Response.json({ sha: String(revision), commit: { tree: { sha: 'root' } } });
-    if (path === 'git/trees/root') return Response.json({ tree: [...files.keys()].map(path => ({ path })) });
+    if (path === 'git/trees/root') return Response.json({ tree: [...files.keys()].map(path => ({ path, sha: path, type: "blob", mode: "100644" })) });
     if (path.startsWith('contents/')) {
       assert.equal(new URL(url).searchParams.get('ref'), String(revision));
       return Response.json({ encoding: 'base64', content: Buffer.from(files.get(path.slice(9))).toString('base64') });
     }
     if (path === 'git/trees') {
       pending = body.tree;
-      assert.equal(pending.length, 2);
+      assert.equal(body.base_tree, 'root');
+      assert.equal(pending.length, pending.some(f => f.sha === null) ? 3 : 2);
       return Response.json({ sha: 'tree' });
     }
     if (path === 'git/commits') {
@@ -43,7 +44,11 @@ test('MCP calls against a simulated GitHub data branch', async t => {
     assert.equal(path, 'git/refs/heads/main');
     assert.equal(body.force, false);
     if (conflict) return new Response(null, { status: 409 });
-    for (const f of pending) files.set(f.path, f.content);
+    const before = new Map(files);
+    for (const f of pending) {
+      if (f.sha === null) files.delete(f.path);
+      else files.set(f.path, f.sha ? before.get(f.sha) : f.content);
+    }
     revision++;
     return Response.json({});
   };
@@ -106,6 +111,40 @@ test('MCP calls against a simulated GitHub data branch', async t => {
   assert.equal((await call('get_trends')).length, 6);
   assert.equal((await call('get_assets')).snapshot.items.length, 3);
   assert.equal(batch.totalInBase, 66);
+  const trends = await call('get_trends');
+  const del = (filename, rev = revision) => ({ filename, confirm: filename, revision: String(rev) });
+  const target = trends[2].filename;
+  const path = 'snapshots/' + target, trash = 'snapshots/trash/' + target;
+  const original = files.get(path);
+  await call('delete_snapshot', del(target, 5), /版本/);
+  await call('delete_snapshot', {...del(target), confirm: batch.filename}, /核对/);
+  await call('delete_snapshot', del('2026-01-01_missing.json'), /唯一/);
+  files.set(trash, 'existing');
+  await call('delete_snapshot', del(target), /同名/);
+  assert.equal(files.get(trash), 'existing');
+  files.delete(trash);
+  assert.equal(revision, 6);
+  conflict = true;
+  await call('delete_snapshot', del(target), /409/);
+  assert.equal(files.get(path), original);
+  assert.ok(!files.has(trash));
+  conflict = false;
+  rates = {}; // Deleting must not fetch rates or revalue anything.
+  const deleted = await call('delete_snapshot', del(target));
+  assert.equal(deleted.revision, '7');
+  assert.equal(deleted.remaining, 5);
+  assert.equal(deleted.latest.filename, batch.filename);
+  assert.equal(files.get(trash), original);
+  assert.ok(!files.has(path));
+  const remaining = trends.filter(t => t.filename !== target);
+  assert.deepEqual(await call('get_trends'), remaining);
+  for (const entry of remaining.reverse()) {
+    const result = await call('delete_snapshot', del(entry.filename));
+    assert.deepEqual(result.latest, (await call('get_summary')).latest);
+  }
+  assert.equal((await call('get_assets')).snapshot, null);
+  assert.deepEqual(await call('get_trends'), []);
+  files.set(path, original);
   files.delete('snapshots/index.json');
   await call('get_assets', {}, /不一致/);
 });

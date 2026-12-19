@@ -35,12 +35,13 @@
 | add_asset | 传入 assetName、category、currency、amount，可选 notes |
 | update_asset | 按账户或子项 ID 更新金额和备注，支持[批量修改子项和切换汇总模式](MUSE.md#账户子项) |
 | batch_update_assets | [批量新增、更新、删除](MUSE.md#一次更新所有账户)，一次提交一份完整快照 |
+| delete_snapshot | [按完整文件名将单份快照移至回收站](MUSE.md#删除快照)，不生成新快照 |
 | delete_asset | 用 assetId 和原名称 confirm 移除账户或子项，保留历史快照 |
 | create_snapshot | 保留持仓数量，用当前单位价格和最新汇率重新估值 |
 
-后五个工具仅在设置 `ASSET_WRITE=1` 并重启服务后开放，令牌需要 Contents 读写权限。每次写入前先调用 get_assets，把返回的 revision 原样传给写入工具。新增和更新都会立即保存，无需另调 create_snapshot。空仓库首次新增默认以 CNY 计价，可用 ASSET_BASE 指定其他本位币。之后沿用最新快照的本位币。
+后六个工具仅在设置 `ASSET_WRITE=1` 并重启服务后开放，令牌需要 Contents 读写权限。每次写入前先调用 get_assets，把返回的 revision 原样传给写入工具。新增和更新都会立即保存，无需另调 create_snapshot。空仓库首次新增默认以 CNY 计价，可用 ASSET_BASE 指定其他本位币。之后沿用最新快照的本位币。
 
-每次写入都以 UTC 日期生成快照，和索引一起提交。跨币种时向 Frankfurter 请求本位币汇率，不发送持仓明细。缺失汇率或索引不一致时停止。遇到冲突或超时，请重新读取并核对结果，避免重复新增。写入后请先刷新应用再编辑，避免旧页面用过期数据保存。支持同日多份快照的前端需同步更新到本次版本。
+除 delete_snapshot 外，每次写入都以 UTC 日期生成快照，和索引一起提交。跨币种时向 Frankfurter 请求本位币汇率，不发送持仓明细。缺失汇率或索引不一致时停止。遇到冲突或超时，请重新读取并核对结果，避免重复新增。写入后请先刷新应用再编辑，避免旧页面用过期数据保存。支持同日多份快照的前端需同步更新到本次版本。
 
 ## 测试
 
